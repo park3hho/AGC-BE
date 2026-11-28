@@ -247,7 +247,9 @@ async def compute(include_test: bool = False) -> dict:
             if j.status == "requested":
                 items.append(_task("dispatch_check", [o], "집운 결제됨 · 출고 전", f"{j.jiyun_no}",
                                    target={"kind": "jiyun", "id": j.id, "code": j.jiyun_no}, since=_iso(j.requested_at)))
-            elif j.status == "dispatched" and not has_invoice(o):
+            elif j.status == "dispatched" and not has_invoice(o) \
+                    and not (o.market in ("shop", "internal") and j.kr_tracking_no):
+                # 자사몰·내부(TS) 주문은 마켓 발송처리가 없으므로 국내 송장이 집운 기록에 있으면 끝 (2026-11-29)
                 why = f"국내 송장 {j.kr_courier or ''} {j.kr_tracking_no} → 마켓 발송처리" if j.kr_tracking_no \
                     else f"출고됨 · 국내 송장 없음 (B/L {j.hbl or '-'})"
                 items.append(_task("invoice", [o], why, None, target={"kind": "jiyun", "id": j.id, "code": j.jiyun_no},
