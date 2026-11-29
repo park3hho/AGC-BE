@@ -257,6 +257,14 @@ async def _refresh_one(d: DomesticShipment, now: datetime, force: bool, actor: d
     d.status = _decide_status(d, o)
     await d.save()
     await _log_changes(d, before, actor, "tracker" if tracked else None)
+    # 자사몰은 마켓이 배송 완료를 알려 주지 않으므로, 택배 조회가 배달완료면 자동으로 배송 완료 표시 (2026-11-29 사용자 '쿠팡 네이버처럼')
+    if o.market == "shop" and d.status == "delivered" and o.market_status != "DELIVERED":
+        try:
+            from services.order.order_service import OrderService
+            await OrderService.mark_delivered(o.id, None)
+            logger.info(f"자사몰 자동 배송 완료: order_id={o.id} {d.tracking_no}")
+        except Exception as e:
+            logger.warning(f"자사몰 자동 배송 완료 실패: order_id={o.id} {type(e).__name__}: {e}")
     return before != _snapshot(d)
 
 
