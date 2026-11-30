@@ -49,6 +49,19 @@ def burden_score(ctx, option_id: int) -> int:
     return max(1, math.ceil(g / 100)) if g else 1
 
 
+def score_curve(fx: float) -> list[list[float]]:
+    """운임점수별 비용 그래프 (2026-11-30 사용자) — [[점수, 1점당 배송비 원]], 1~30점 0.5점 간격 (한 묶음 안).
+    1점 = 계산 무게 1kg 상당 · 배송비는 장바구니와 같은 규칙(100원 올림). 고객에게는 점수 · 원만 나간다."""
+    import math
+    out = []
+    s = 1.0
+    while s <= 30:
+        krw = math.ceil(je.fee_cny(s * 1000) * fx / 100) * 100
+        out.append([s, round(krw / s)])
+        s += 0.5
+    return out
+
+
 @router.post("/freight")
 async def freight(body: FreightBody, auth=Depends(require_feature(Feature.RESEARCH))):
     """장바구니 전체 → 가장 싼 상자 구성(je.pack)의 운임. 원화 = 위안 × 현재 환율, 원 단위 반올림.
@@ -62,7 +75,8 @@ async def freight(body: FreightBody, auth=Depends(require_feature(Feature.RESEAR
         return success(fee_krw=sum(b["fee_krw"] for b in boxes), weight_g=p["weight_g"], boxes=boxes,
                        parts=p["parts"], units=sum(x.units for x in body.items),
                        # 사용자 11-27 "나누기 10" — 100g 단위 점수 ÷ 10, 소수 한 자리
-                       score=round(sum(burden_score(ctx, x.option_id) * x.units for x in body.items) / 10, 1))
+                       score=round(sum(burden_score(ctx, x.option_id) * x.units for x in body.items) / 10, 1),
+                       curve=score_curve(fx))
     except HTTPException:
         raise
     except Exception as e:
