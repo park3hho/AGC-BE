@@ -99,6 +99,9 @@ async def _receiver_check(detail: dict, orders: list[MarketOrder]) -> tuple[str,
         hit = [t for t in toks[:2] if _norm(t) and _norm(t) in addr]
         if ok_name and len(hit) >= min(2, len(toks)):
             return "match", f"{mask_name(r['name'])} 이름·{' '.join(toks[:2])} 일치 ({o.code})"
+        # 집운 상세 주소에 동·로·지번이 빠진 경우(11-30 오탐: 강남구 주문) — 이름이 같고 시·군·구(첫 토막)가 맞으면 일치로 본다
+        if ok_name and toks and _norm(toks[0]) and _norm(toks[0]) in addr and len(hit) >= 1:
+            return "match", f"{mask_name(r['name'])} 이름·{toks[0]} 일치, 상세주소 일부 ({o.code})"
         notes.append(f"{o.code}: 이름 {'일치' if ok_name else '다름'} · 시/구 {len(hit)}/{min(2, len(toks))} 일치")
     return "mismatch", " / ".join(notes)[:200]
 
