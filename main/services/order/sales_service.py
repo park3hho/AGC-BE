@@ -36,6 +36,9 @@ async def _estimate(o: MarketOrder, opt_cache: dict, prod_cache: dict) -> tuple[
     """(구매 추정 원화, 집운 추정 원화) — 조사 옵션을 못 찾으면 None."""
     m = SKU_RE.match((o.seller_code or "").strip())
     if not m or not m.group(2):
+        # 네이버 그룹상품 주문은 seller_code 가 -g1 꼴이라 옵션을 못 읽는다 → 마켓 옵션 코드(PR-…-옵션xN)로 (2026-11-30 헤이티)
+        m = SKU_RE.match((o.market_option_id or "").strip())
+    if not m or not m.group(2):
         return None, None
     code, oid, n = m.group(1).upper(), int(m.group(2)), int(m.group(3) or 1)
     if oid not in opt_cache:
@@ -87,6 +90,8 @@ class SalesService:
                     est_flags.append("settlement")
                 elif amt.get("estimated"):
                     est_flags.append("settlement")
+                # 환불 성공한 구매(중복 구매 환불 등)는 비용에서 뺀다 (2026-11-30 헤이티 중복 구매 건)
+                ps = [p for p in ps if p.refund_status != "success" and "退款成功" not in (p.memo or "")]
                 purchase = sum(p.charged_krw or 0 for p in ps)
                 jiyun = sum(j.charged_krw or 0 for j in js)
                 if not ps or not js:

@@ -108,4 +108,15 @@ async def order_sourcing(o: MarketOrder) -> Optional[dict]:
         "bundle_qty": bundle if opt else None,
         "taobao_qty": (o.quantity or 1) * bundle if opt else None,   # 타오바오에서 살 개수
         "matched_by": matched_by,                                    # sku · listing · product_code
+        "actual": await _actual_purchase(o, (o.quantity or 1) * bundle if opt else None),
     }
+
+
+async def _actual_purchase(o: MarketOrder, qty: Optional[int]) -> Optional[dict]:
+    """실제로 산 가격 — 환불 성공한 구매(중복 구매 등)는 빼고, 합계 위안과 개당 위안 (2026-11-30 주문 상세 상품 칸에 기록 매입가와 나란히)."""
+    from models.order.purchase import TaobaoPurchase
+    ps = [p for p in await TaobaoPurchase.filter(order_id=o.id, deleted_at=None) if p.refund_status != "success" and "退款成功" not in (p.memo or "")]
+    paid = sum(float(p.paid_cny or 0) for p in ps)
+    if not ps or not paid:
+        return None
+    return {"paid_cny": round(paid, 2), "per_unit_cny": round(paid / qty, 2) if qty else None, "count": len(ps)}
