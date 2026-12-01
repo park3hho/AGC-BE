@@ -29,6 +29,18 @@ def burden_score(ctx, option_id: int) -> int:
     return max(1, math.ceil(g / 100)) if g else 1
 
 
+def single_freight_krw(ctx, option_id: int, fx) -> int:
+    """이 상품 1개만 보낼 때 집운 운임(원) — 장바구니 배송비와 같은 계산(상자별 원 반올림 합 → 100원 올림)."""
+    p = jiyun_estimate.pack(ctx, [(option_id, 1)])
+    krw = sum(round(b["fee_cny"] * float(fx)) for b in p["boxes"])
+    return int(math.ceil(krw / ROUND_TO) * ROUND_TO)
+
+
+def list_price(ctx, option_id: int, price: int, fx) -> int:
+    """정가(무료배송가) = 100원 올림(상품가 + 1개 집운 운임) (2026-12-01)."""
+    return int(math.ceil((price + single_freight_krw(ctx, option_id, fx)) / ROUND_TO) * ROUND_TO)
+
+
 def shop_price(cost_krw: Decimal) -> int:
     return int(math.ceil(cost_krw * MARKUP / (1 - PAY_FEE) / ROUND_TO) * ROUND_TO)
 
@@ -48,6 +60,7 @@ async def calc() -> dict:
     # 열린 매입가 차이 이슈 (이슈 리포트, 2026-11-27) — 옵션별 최신
     from services.ops.issues import open_by_option
     issues = await open_by_option()
+    saved = {r["option_id"]: r for r in await conn.execute_query_dict("select option_id, price, freight, list_price from shop_sale_price")}
     # 최근 실구매로 바뀐 매입가 (11-27 백필 기록) — 옵션별 마지막 갱신
     last = {r["option_id"]: r for r in await conn.execute_query_dict(
         """select distinct on (option_id) option_id, old_cny, new_cny, created_at, applied from option_cost_log
@@ -77,6 +90,9 @@ async def calc() -> dict:
             "cost_cny": f"{cny:.2f}", "cost_krw": int(cost), "price": price, "pay_fee": int(fee),
             "profit": int(price - fee - cost), **{"size": size},
             "cost_issue": issues.get(r["option_id"]),
+            # 정가(무료배송가) · 1개 운임 — 저장된 값(매일 환율 뒤 apply) (2026-12-01)
+            "freight": (saved.get(r["option_id"]) or {}).get("freight"),
+            "list_price": (saved.get(r["option_id"]) or {}).get("list_price"),
             "last_buy": ({"old_cny": f"{last[r['option_id']]['old_cny']:.2f}" if last[r['option_id']]['old_cny'] is not None else None,
                           "new_cny": f"{last[r['option_id']]['new_cny']:.2f}",
                           "at": last[r['option_id']]['created_at'].isoformat(),
@@ -109,12 +125,15 @@ async def apply() -> dict:
         keep.add(r["option_id"])
         cur = old.get(r["option_id"])
         sc = Decimal(burden_score(ctx, r["option_id"])) / 10
+        fr = single_freight_krw(ctx, r["option_id"], fx)
+        lp = int(math.ceil((price + fr) / ROUND_TO) * ROUND_TO)
         if cur is None:
             await ShopSalePrice.create(option_id=r["option_id"], product_id=r["product_id"], price=price,
-                                       cost_cny=cny, fx=fx, score=sc)
+                                       cost_cny=cny, fx=fx, score=sc, list_price=lp, freight=fr)
             added += 1
-        elif cur.price != price or cur.cost_cny != cny or cur.product_id != r["product_id"] or cur.score != sc:
-            cur.price, cur.cost_cny, cur.fx, cur.product_id, cur.score = price, cny, fx, r["product_id"], sc
+        elif (cur.price != price or cur.cost_cny != cny or cur.product_id != r["product_id"] or cur.score != sc
+              or cur.list_price != lp or cur.freight != fr):
+            cur.price, cur.cost_cny, cur.fx, cur.product_id, cur.score, cur.list_price, cur.freight = price, cny, fx, r["product_id"], sc, lp, fr
             await cur.save()
             changed += 1
     gone = [i for i in old if i not in keep]

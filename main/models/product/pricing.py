@@ -104,6 +104,10 @@ class ShopSalePrice(Model):
     cost_cny = fields.DecimalField(max_digits=10, decimal_places=2)
     fx = fields.DecimalField(max_digits=8, decimal_places=2)
     score = fields.DecimalField(max_digits=8, decimal_places=1, null=True)   # 운임부담점수 1개 기준 (2026-12-01, 상품별 표시)
+    # 정가(무료배송가) = 100원 올림(price + 이 상품 1개만 보낼 때 집운 운임) (2026-12-01 사용자 — 자사몰에 보이는 가격.
+    #   여러 개 담으면 정가 합 − 실제 판매가 만큼 다건구매 할인. 배송비 3,000원 · 상품 금액 3만 원 이상 무료는 SHOP-BE)
+    list_price = fields.IntField(null=True)
+    freight = fields.IntField(null=True)   # 이 상품 1개만 보낼 때 집운 운임(원) — AGC 화면 기초 데이터
     updated_at = fields.DatetimeField(auto_now=True)
 
     class Meta:
