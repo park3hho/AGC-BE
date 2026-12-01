@@ -22,6 +22,13 @@ ROUND_TO = 100
 DIVISOR = 6000                   # 부피무게 = 가로×세로×높이(cm) ÷ 6000 (kg)
 
 
+def burden_score(ctx, option_id: int) -> int:
+    """운임부담점수 (×10 정수) — 옵션 1개 계산 무게(실제 · 부피 중 큰 값) 100g 당 1, 올림. 화면엔 ÷10 (2026-11-27)."""
+    e = jiyun_estimate.estimate_option(ctx, option_id)
+    g = max(e.get("actual_g") or 0, e.get("dim_g") or 0)
+    return max(1, math.ceil(g / 100)) if g else 1
+
+
 def shop_price(cost_krw: Decimal) -> int:
     return int(math.ceil(cost_krw * MARKUP / (1 - PAY_FEE) / ROUND_TO) * ROUND_TO)
 
@@ -94,18 +101,20 @@ async def apply() -> dict:
            join public.product p on p.id = o.product_id and p.deleted_at is null
            where pp.platform in ('shop', 'naver') and o.price_cny is not null and o.price_cny > 0""")
     old = {r.option_id: r for r in await ShopSalePrice.all()}
+    ctx = await jiyun_estimate.load_context()
     keep, changed, added = set(), 0, 0
     for r in rows:
         cny = Decimal(str(r["price_cny"]))
         price = shop_price(cny * fx)
         keep.add(r["option_id"])
         cur = old.get(r["option_id"])
+        sc = Decimal(burden_score(ctx, r["option_id"])) / 10
         if cur is None:
             await ShopSalePrice.create(option_id=r["option_id"], product_id=r["product_id"], price=price,
-                                       cost_cny=cny, fx=fx)
+                                       cost_cny=cny, fx=fx, score=sc)
             added += 1
-        elif cur.price != price or cur.cost_cny != cny or cur.product_id != r["product_id"]:
-            cur.price, cur.cost_cny, cur.fx, cur.product_id = price, cny, fx, r["product_id"]
+        elif cur.price != price or cur.cost_cny != cny or cur.product_id != r["product_id"] or cur.score != sc:
+            cur.price, cur.cost_cny, cur.fx, cur.product_id, cur.score = price, cny, fx, r["product_id"], sc
             await cur.save()
             changed += 1
     gone = [i for i in old if i not in keep]

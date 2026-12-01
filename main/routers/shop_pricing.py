@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from core.auth_deps import require_feature
 from core.permissions import Feature
 from core.response_utils import success
-from services.pricing.shop_calc import apply, calc
+from services.pricing.shop_calc import apply, burden_score, calc
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/shop-pricing", tags=["ShopPricing"])
@@ -38,15 +38,6 @@ class FreightItem(BaseModel):
 
 class FreightBody(BaseModel):
     items: list[FreightItem] = Field(min_length=1, max_length=50)
-
-
-def burden_score(ctx, option_id: int) -> int:
-    """운임부담점수 (2026-11-27 사용자: "kg 기준으로 하지 말고 운임부담점수라고 따로") — 고객 화면용, 무게를 드러내지 않는다.
-    옵션 1개 = 계산 무게(실제 · 부피 중 큰 값) 100g 당 1점, 올림. 장바구니 점수 = 점수 × 개수 합. 배송비 자체는 상자 구성(je.pack)으로 따로."""
-    import math
-    e = je.estimate_option(ctx, option_id)
-    g = max(e.get("actual_g") or 0, e.get("dim_g") or 0)
-    return max(1, math.ceil(g / 100)) if g else 1
 
 
 def score_curve(fx: float) -> list[list[float]]:

@@ -103,6 +103,7 @@ class ShopSalePrice(Model):
     price = fields.IntField()
     cost_cny = fields.DecimalField(max_digits=10, decimal_places=2)
     fx = fields.DecimalField(max_digits=8, decimal_places=2)
+    score = fields.DecimalField(max_digits=8, decimal_places=1, null=True)   # 운임부담점수 1개 기준 (2026-12-01, 상품별 표시)
     updated_at = fields.DatetimeField(auto_now=True)
 
     class Meta:
