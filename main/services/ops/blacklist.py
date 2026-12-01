@@ -74,7 +74,7 @@ async def add_from_order(order_code: str, reason: Optional[str]) -> dict:
 
 
 async def scan() -> dict:
-    """고객 귀책 취소·반품이 두 번(한 시간 안은 한 번) 이상인 고객을 찾아 등록. 이미 해제한 고객은 건드리지 않는다."""
+    """우리가 손해(구매·집운 비용을 못 돌려받음)를 본 고객 귀책 취소·반품이 두 번(한 시간 안은 한 번) 이상인 고객을 찾아 등록. 손해 없는 취소는 세지 않는다. 이미 해제한 고객은 건드리지 않는다."""
     orders = await MarketOrder.filter(is_test=False).exclude(receiver_hash=None)
     by: dict[str, list[MarketOrder]] = {}
     for o in orders:
@@ -84,7 +84,7 @@ async def scan() -> dict:
             by.setdefault(o.receiver_hash, []).append(o)
     added = []
     for h, os_ in by.items():
-        incs = [await _incident(o) for o in os_]
+        incs = [i for i in [await _incident(o) for o in os_] if i["loss_krw"] > 0]   # 우리가 손해 본 건만 센다 (사용자 12-01 "우리가 손해 입은 경우에만")
         if len(_events(incs)) < 2:
             continue
         b = await CustomerBlacklist.get_or_none(receiver_hash=h)
