@@ -108,6 +108,9 @@ class ShopSalePrice(Model):
     #   여러 개 담으면 정가 합 − 실제 판매가 만큼 다건구매 할인. 배송비 3,000원 · 상품 금액 3만 원 이상 무료는 SHOP-BE)
     list_price = fields.IntField(null=True)
     freight = fields.IntField(null=True)   # 이 상품 1개만 보낼 때 집운 운임(원) — AGC 화면 기초 데이터
+    # 다건구매 할인점수 0~10 (2026-12-01 사용자) — 다른 상품과 함께 담을 때 이 상품 1개에서 빠지는 금액 ÷ 정가 × 10.
+    #   빠지는 금액 = 1개 운임 − 함께 보낼 때 늘어나는 운임(점당 ¥4 × 환율 × 운임부담점수). 가벼울수록 높고 액체는 낮다
+    discount_score = fields.DecimalField(max_digits=4, decimal_places=1, null=True)
     updated_at = fields.DatetimeField(auto_now=True)
 
     class Meta:
