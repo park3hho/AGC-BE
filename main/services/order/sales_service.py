@@ -80,7 +80,7 @@ class SalesService:
             est_flags = []
             if cancelled:
                 total = settle = 0
-                purchase = sum(p.charged_krw or 0 for p in ps if "退款成功" not in (p.memo or "") and p.id not in held)
+                purchase = sum(p.charged_krw or 0 for p in ps if p.refund_status != "success" and "退款成功" not in (p.memo or "") and p.id not in held)
                 jiyun = sum(j.charged_krw or 0 for j in js if "退款成功" not in (j.memo or ""))
             else:
                 total = amt.get("total") or o.total_price or 0
