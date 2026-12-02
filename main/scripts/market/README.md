@@ -47,3 +47,11 @@ docker exec -w /app agc_app python -m scripts.market.upload resubmit <spid> --ap
 
 - 쿠팡: `docker exec -w /app -e PYTHONPATH=/app agc_app python scripts/market/cp_add_bundle.py [spid]` — 기존 seller-product 를 GET 해서 x2 아이템(이름 숫자 ×2 · emptyBarcode · GTIN 속성 유지)을 붙여 PUT. 승인완료 그대로 유지됨. 끝나면 `ListingService.sync_coupang(full=True)`. (제품 id 452~454 고정 — 다른 제품은 스크립트의 id 목록을 바꿔요)
 - 네이버: `python scripts/market/nv_add_bundle.py <그룹번호,…> [--apply]` — 그룹 GET → 새 specificProduct(수량 값 ×2, valueOrder 는 값마다 하나씩 새 번호) 붙여 PUT. 그룹 수정은 한 번에 하나만(ALREADY_RESERVED). 결과는 `/v2/standard-group-products/status?type=UPDATE&requestId=` 의 productNos 로 채널 상품번호를 얻어 market_listing 에 기록.
+
+## 상세 이미지만 일괄 교체 (2026-12-02 통관 문구 정정)
+
+공통 안내(detail_page_common)가 바뀌면 상세 이미지를 새로 내보낸 뒤(FE 디자인 화면 '이미지 내보내기' 반복) 마켓에 다시 올려요. 가격·재고·옵션은 GET 한 값 그대로예요.
+
+- 쿠팡: `cp_detail_swap.py [--apply] [--verify] [--skipfail] [--shard i/n] [--ids spid,...]` — seller-product GET → 모든 item 의 contents 만 바꿔 PUT(requested). 브랜드 감지·GTIN 중복 400 은 실패로 기록만(brandId·바코드는 안 건드림). 승인반려(이미지 못 받음)는 같은 명령 `--force --ids` 로 재요청하면 풀려요.
+- 네이버: `nv_detail_swap.py [--apply] [--groups g,..]` — 판매중 그룹은 commonDetailContent 만 바꿔 PUT(전후 옵션·가격 비교), 판매중지가 섞인 그룹·개별 상품은 판매중(SALE) 원상품만 origin PUT. 판매중지는 안 건드림.
+- 기록: `/private/market/w/cp_swap.jsonl` · `nv_swap.jsonl` (성공은 다시 안 함, `--force` 로 다시).
