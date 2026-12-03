@@ -55,15 +55,19 @@ def parse_shop(row: dict) -> list[dict]:
                                    "shipping_fee", "refunded_amount")}
     raw.update(paid_at=row.get("paid_at"), cancelled_at=row.get("cancelled_at"), cancel_reason=row.get("cancel_reason"),
                shipping_memo=ship.get("memo"))
-    # 배송비 별도 (2026-11-27) — 고객이 낸 배송비를 줄마다 상품 금액 비율로 나눠 total_price 에 더한다 (이익 계산이 맞게).
-    #   부분 취소(cancelled_qty)는 남은 개수로, 다 취소된 줄은 취소 클레임으로.
+    # 배송비 별도 (2026-11-27) — 고객이 낸 배송비를 줄마다 나눠 total_price 에 더한다 (이익 계산이 맞게).
+    #   나누는 기준: 무게 (2026-12-03 사용자) — 운임이 무게로 매겨지므로 줄별 운임부담점수 × 개수 비율.
+    #   무게를 못 읽는 줄이 하나라도 있으면 예전처럼 상품 금액 비율. 부분 취소(cancelled_qty)는 남은 개수로, 다 취소된 줄은 취소 클레임으로.
     live = [max(0, int(it.get("qty") or 1) - int(it.get("cancelled_qty") or 0)) for it in items]
     amts = [int(it.get("unit_price") or 0) * n for it, n in zip(items, live)]
     fee = int(row.get("shipping_fee") or 0)
-    base = sum(amts)
-    shares = [fee * a // base if base else 0 for a in amts]
+    wu = row.get("_w_unit") or []
+    wts = [wu[j] * n for j, n in enumerate(live)] if len(wu) == len(items) and all(wu) else None
+    basis = wts if wts and sum(wts) else amts
+    base = sum(basis)
+    shares = [fee * a // base if base else 0 for a in basis]
     if base and shares:
-        k = max(range(len(amts)), key=lambda j: amts[j])
+        k = max(range(len(basis)), key=lambda j: basis[j])
         shares[k] += fee - sum(shares)
     out = []
     for i, it in enumerate(items, 1):
@@ -96,15 +100,43 @@ _COLS = ("id, code, status, stage, items, total_amount, quantity, provider, pay_
          "cancelled_at, cancel_reason, shipping_enc, pccc_enc, shipping_fee, refunded_amount")
 
 
+async def _attach_weights(rows: list[dict]) -> list[dict]:
+    """줄마다 옵션 1개 운임부담점수(계산 무게 100g 단위) × 묶음 수를 row['_w_unit'] 에 붙인다 — 운임 배분용.
+    sku 'PR-…:옵션id[xN]' 를 못 읽거나 계산이 실패하면 안 붙인다 (그러면 상품 금액 비율로 나눈다)."""
+    if not rows:
+        return rows
+    try:
+        from services.pricing import jiyun_estimate as je
+        from services.pricing.shop_calc import burden_score
+        ctx = await je.load_context()
+    except Exception:
+        return rows
+    for r in rows:
+        try:
+            its = r["items"] if isinstance(r["items"], list) else json.loads(r["items"] or "[]")
+            w = []
+            for it in its:
+                sku = str(it.get("sku") or "")
+                if ":" not in sku:
+                    w.append(0)
+                    continue
+                opt, _, n = sku.split(":", 1)[1].partition("x")
+                w.append(burden_score(ctx, int(opt)) * int(n or 1))
+            r["_w_unit"] = w
+        except Exception:
+            r.pop("_w_unit", None)
+    return rows
+
+
 async def shop_orders_since(start: datetime, end: datetime) -> list[dict]:
     q = f"select {_COLS} from shop.shop_order where paid_at is not null and updated_at >= $1 and updated_at <= $2"
     if not INCLUDE_TEST:
         q += " and test = false"
-    return await _conn().execute_query_dict(q + " order by id", [start, end])
+    return await _attach_weights(await _conn().execute_query_dict(q + " order by id", [start, end]))
 
 
 async def shop_order(code: str) -> dict | None:
-    rows = await _conn().execute_query_dict(f"select {_COLS} from shop.shop_order where code = $1", [code])
+    rows = await _attach_weights(await _conn().execute_query_dict(f"select {_COLS} from shop.shop_order where code = $1", [code]))
     return rows[0] if rows else None
 
 
