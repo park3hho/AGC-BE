@@ -19,6 +19,7 @@ from routers import alipay as alipay_router   # 알리페이 잔액 장부 (2026
 from routers import shop_pricing as shop_pricing_router   # 자사몰 판매가 계산 (2026-11-27)
 from routers import issues as issues_router   # 이슈 리포트 (2026-11-27)
 from routers import blacklist as blacklist_router   # 블랙리스트 (2026-12-01)
+from routers import invest_deck as invest_deck_router   # 설정 › 투자 설명 (2026-12-05)
 from routers import (
     import_decl,
     company_reminder,
@@ -119,6 +120,7 @@ app.include_router(alipay_router.router)   # 알리페이 잔액 장부 — 선�
 app.include_router(shop_pricing_router.router)   # 가격 책정 › 자사몰 판매 계산 (2026-11-27)
 app.include_router(issues_router.router)   # 이슈 리포트 (2026-11-27)
 app.include_router(blacklist_router.router)   # 블랙리스트 (2026-12-01)
+app.include_router(invest_deck_router.router)   # 설정 › 투자 설명 (2026-12-05)
 app.include_router(upload.router)
 
 # 업로드된 사진 내려주기 — /files/photos/2026/10/xxx.jpg
