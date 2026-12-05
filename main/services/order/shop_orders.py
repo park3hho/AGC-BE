@@ -144,8 +144,8 @@ async def shop_order(code: str) -> dict | None:
 async def set_shop_stage(code: str, frm: str, to: str) -> bool:
     """자사몰 주문 단계를 바꾼다 — 결제된 주문이고 지금 단계가 frm 일 때만 (고객 취소와 동시에 눌려도 한쪽만 된다)."""
     rows = await _conn().execute_query_dict(
-        "update shop.shop_order set stage = $3, updated_at = now(), "
-        "delivered_at = case when $3 = 'delivered' then coalesce(delivered_at, now()) else delivered_at end "   # 구매확정 10일 기준 (2026-12-04)
+        "update shop.shop_order set stage = $3::varchar, updated_at = now(), "
+        "delivered_at = case when $3::varchar = 'delivered' then coalesce(delivered_at, now()) else delivered_at end "   # 구매확정 10일 기준 (2026-12-04)
         "where code = $1 and status = 'paid' and stage = $2 returning id",
         [code, frm, to])
     return bool(rows)
