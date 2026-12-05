@@ -86,6 +86,12 @@ def spec_name(sp, total, r):
     return f"{sp['amt']}{sp['unit']}×{total}{sp['word']}"
 
 
+# 원산지 = 제조사 국가 기준 (2026-12-05: 융푸 플래시브루는 일본 제조사 ハニー珈琲 → 일본). 네이버 originAreaCode 는 /v1/product-origin-areas 로 확인한 값.
+ORIGIN_NAVER_CODE = {"중국": "0200037", "일본": "0200036"}
+def origin_code(im):
+    return ORIGIN_NAVER_CODE.get((im.get("원산지") or "중국").strip(), "0200037")
+
+
 def clean(v):
     v = re.sub(r"\[\[[^\]]*\]\]", "", v or "").strip(" ,·/")
     return v or "상품 상세페이지 참조"

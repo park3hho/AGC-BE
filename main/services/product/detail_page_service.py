@@ -39,6 +39,11 @@ STATUS_NONE = "none"        # 목록 필터 — 상세페이지가 아직 없는
 
 # ── 확인 표시 · 등록번호 ─────────────────────────────────────────
 
+def origin_country(manufacturer: Optional[str]) -> str:
+    """원산지 = 제조사 국가 기준 (2026-12-05). 제조사에 일본어(가나)가 있으면 일본, 아니면 중국 (기본)."""
+    return "일본" if re.search(r"[\u3040-\u30ff]", manufacturer or "") else "중국"
+
+
 def count_markers(value) -> int:
     """[[...]] 확인 표시 개수 — 문자열·목록·dict 안을 전부 센다."""
     if isinstance(value, str):
@@ -242,7 +247,7 @@ def build_template(p: Product, options: list[ProductOption]) -> dict:
                 {"label": "제품명", "value": f"{name} ({p.title_cn})" if p.title_ko else p.title_cn},
                 # 제품에 저장된 정보(리서치 때 찾은 값)가 있으면 그대로 쓰고, 없을 때만 [[...]] 확인 표시를 남긴다
                 {"label": "브랜드 · 제조사", "value": p.manufacturer or "[[제조사]]"},
-                {"label": "원산지", "value": "중국"},
+                {"label": "원산지", "value": origin_country(p.manufacturer)},
                 {"label": "용량 · 수량", "value": size_text},
                 {"label": "원재료", "value": p.ingredients or "[[실제 라벨 기준 원재료]]"},
                 *([{"label": "알레르기", "value": f"{p.allergens} 함유"}] if p.allergens else []),

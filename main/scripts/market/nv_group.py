@@ -132,7 +132,7 @@ async def build_group(conn, prs, flavors, cat, guide, is_tea, dry=False, per_fla
                                  "deliveryBundleGroupUsable": False, "deliveryFee": {"deliveryFeeType": "FREE"},
                                  "claimDeliveryInfo": {"returnDeliveryFee": 10000 if heavy else 5000, "exchangeDeliveryFee": 2 * (10000 if heavy else 5000),
                                                        "shippingAddressId": RELEASE, "returnAddressId": RETURN}, "installationFee": False},
-                "originAreaInfo": {"originAreaCode": "0200037", "importer": "이도식품 (해외구매대행)"},
+                "originAreaInfo": {"originAreaCode": origin_code(p["im"]), "importer": "이도식품 (해외구매대행)"},
                 "sellerCodeInfo": {"sellerManagementCode": f"{code}-{r['oid']}" + (f"x{bq}" if bq > 1 else "")},
                 "customsTaxType": "NOT_APPLICABLE",
                 "unitCapacity": unit_cap({"specs": [(sp, total, name, r)]}),
