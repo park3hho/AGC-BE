@@ -54,6 +54,7 @@ def parse_shop(row: dict) -> list[dict]:
     raw = {k: row.get(k) for k in ("code", "status", "stage", "provider", "pay_method", "total_amount", "quantity", "test", "items",
                                    "shipping_fee", "refunded_amount")}
     raw.update(paid_at=row.get("paid_at"), cancelled_at=row.get("cancelled_at"), cancel_reason=row.get("cancel_reason"),
+               purchase_confirmed_at=row.get("confirmed_at"), purchase_confirmed_by=row.get("confirmed_by"),
                shipping_memo=ship.get("memo"))
     # 배송비 별도 (2026-11-27) — 고객이 낸 배송비를 줄마다 나눠 total_price 에 더한다 (이익 계산이 맞게).
     #   나누는 기준: 무게 (2026-12-03 사용자) — 운임이 무게로 매겨지므로 줄별 운임부담점수 × 개수 비율.
@@ -97,7 +98,7 @@ def parse_shop(row: dict) -> list[dict]:
 
 
 _COLS = ("id, code, status, stage, items, total_amount, quantity, provider, pay_method, test, created_at, updated_at, paid_at, "
-         "cancelled_at, cancel_reason, shipping_enc, pccc_enc, shipping_fee, refunded_amount")
+         "cancelled_at, cancel_reason, shipping_enc, pccc_enc, shipping_fee, refunded_amount, confirmed_at, confirmed_by")
 
 
 async def _attach_weights(rows: list[dict]) -> list[dict]:
@@ -143,7 +144,9 @@ async def shop_order(code: str) -> dict | None:
 async def set_shop_stage(code: str, frm: str, to: str) -> bool:
     """자사몰 주문 단계를 바꾼다 — 결제된 주문이고 지금 단계가 frm 일 때만 (고객 취소와 동시에 눌려도 한쪽만 된다)."""
     rows = await _conn().execute_query_dict(
-        "update shop.shop_order set stage = $3, updated_at = now() where code = $1 and status = 'paid' and stage = $2 returning id",
+        "update shop.shop_order set stage = $3, updated_at = now(), "
+        "delivered_at = case when $3 = 'delivered' then coalesce(delivered_at, now()) else delivered_at end "   # 구매확정 10일 기준 (2026-12-04)
+        "where code = $1 and status = 'paid' and stage = $2 returning id",
         [code, frm, to])
     return bool(rows)
 
