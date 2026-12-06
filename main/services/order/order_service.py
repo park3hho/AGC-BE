@@ -576,7 +576,7 @@ async def apply_coupang_claims(start: datetime, end: datetime, actor: dict, run,
 
 # ------------------------------------------------------------ 쿠팡 실제 정산액 (매출내역) — 2026-10-27
 REVENUE_EVERY = timedelta(hours=6)       # 자동 수집 5분마다 부르지 않게 — 수동 수집이면 바로
-REVENUE_DAYS = 31
+REVENUE_DAYS = 28                        # 쿠팡 매출내역은 조회 구간이 '1개월 미만'이어야 한다 — 31일은 달에 따라 400(2026-12-05부터 실패) → 28일
 _revenue_last: dict = {"at": None}
 
 
