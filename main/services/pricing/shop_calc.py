@@ -1,8 +1,8 @@
 """자사몰 판매가 계산 (2026-11-27 사용자, Manager2 전달) — 가격 책정 › 자사몰 판매 화면. 계산 · 표시만 (저장 안 함).
 
 - 자사몰은 기본 단위로만 판매 (조사 옵션 1개 = 1단위, 묶음 없음).
-- 상품가 = 구매 원가(옵션 price_cny × 현재 환율) × 1.1 ÷ (1 − 0.0352), 100원 단위 올림
-  → 결제수수료 3.52% 를 뺀 뒤에도 원가의 10% 가 남는 값.
+- 상품가 = max(원가 × 1.1, 원가 + 2,000원) ÷ (1 − 0.0352), 100원 단위 올림 (원가 = 옵션 price_cny × 현재 환율)
+  → 결제수수료 3.52% 를 뺀 뒤에도 원가의 10% 와 순이익 2,000원 중 큰 쪽이 남는 값 (2026-12-07 하한 추가).
 - 운임은 여기서 안 셈 (주문 확정 때 장바구니 전체로 jiyun_estimate.estimate). 대신 옵션 1개 상자의 무게 · 크기 · 부피무게만 —
   실측(option_measure, 합포장 제외 · units 1) 우선, 없으면 jiyun_estimate.estimate_option 예측.
 - 원가는 지금 price_cny (마지막 매입가 연동은 나중)."""
@@ -49,8 +49,13 @@ def list_price(ctx, option_id: int, price: int, fx) -> int:
     return int(math.ceil((price + single_freight_krw(ctx, option_id, fx)) / ROUND_TO) * ROUND_TO)
 
 
+MIN_PROFIT = Decimal("2000")      # 결제수수료 뺀 순이익 하한 (2026-12-07 사용자: "자사몰은 다 올리면 됨" → 원가 10%가 2,000원보다 작으면 2,000원 이상)
+
+
 def shop_price(cost_krw: Decimal) -> int:
-    return int(math.ceil(cost_krw * MARKUP / (1 - PAY_FEE) / ROUND_TO) * ROUND_TO)
+    """원가 10% 와 순이익 2,000원 중 큰 쪽이 수수료(3.52%) 뒤에도 남는 값, 100원 올림."""
+    target = max(cost_krw * MARKUP, cost_krw + MIN_PROFIT)
+    return int(math.ceil(target / (1 - PAY_FEE) / ROUND_TO) * ROUND_TO)
 
 
 async def calc() -> dict:
