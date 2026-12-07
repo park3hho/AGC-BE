@@ -173,7 +173,7 @@ def build_notices(m, title, im, spec_text, content, food_type):
         "유전자변형식품에 해당하는 경우의 표시": "해당없음",
         "소비자안전을 위한 주의사항": "상품 상세페이지 참조",
         "수입식품 문구": "해외구매대행 상품 (수입식품등 인터넷 구매대행업 등록번호 20260028639)",
-        "소비자상담관련 전화번호": "010-2560-1411",
+        "소비자상담관련 전화번호": "010-7931-7429",
     }
     return [{"noticeCategoryName": cat["noticeCategoryName"], "noticeCategoryDetailName": d["noticeCategoryDetailName"],
              "content": val.get(d["noticeCategoryDetailName"], "상품 상세페이지 참조")} for d in cat.get("noticeCategoryDetailNames", [])]
@@ -245,7 +245,7 @@ def payload(pr, cat_code, m, food_type):
     body.update({"displayCategoryCode": cat_code, "sellerProductName": pr["pname"], "displayProductName": pr["pname"],
                  "brand": pr["brand"], "generalProductName": pr["title"][:100], "productGroup": "",
                  "saleStartedAt": "2026-10-26T00:00:00", "returnCharge": 10000 if heavy else 5000,
-                 "afterServiceInformation": "상품 상세페이지 참조", "afterServiceContactNumber": "010-2560-1411",
+                 "afterServiceInformation": "상품 상세페이지 참조", "afterServiceContactNumber": "010-7931-7429",
                  "manufacture": clean(mm.group(1) if mm else pr["brand"]), "requested": True,
                  "requiredDocuments": [], "extraInfoMessage": ""})
     tags = [re.sub(r"[^0-9A-Za-z가-힣]", "", t) for t in [pr["brand"], pr["flavor"], "중국음료", "해외직구", "중국직구", "구매대행"]]

@@ -163,7 +163,7 @@ def notice(pr, food_type):
         "geneticallyModified": False,
         "consumerSafetyCaution": "상품 상세페이지 참조",
         "importDeclarationCheck": False,
-        "customerServicePhoneNumber": "010-2560-1411"}}
+        "customerServicePhoneNumber": "010-7931-7429"}}
 
 async def payload(pr, rep_url_nv, detail_urls):
     cat, catname = ncat(pr["code"], pr["flavor"])
@@ -190,7 +190,7 @@ async def payload(pr, rep_url_nv, detail_urls):
                                   "shippingAddressId": RELEASE, "returnAddressId": RETURN},
             "installationFee": False},
         "detailAttribute": {
-            "afterServiceInfo": {"afterServiceTelephoneNumber": "010-2560-1411", "afterServiceGuideContent": "상품 상세페이지 참조"},
+            "afterServiceInfo": {"afterServiceTelephoneNumber": "010-7931-7429", "afterServiceGuideContent": "상품 상세페이지 참조"},
             "originAreaInfo": {"originAreaCode": origin_code(pr["im"]), "importer": "이도식품 (해외구매대행)"},
             "sellerCodeInfo": {"sellerManagementCode": f"{pr['code']}-g{pr['group']}"},
             "optionInfo": {"optionCombinationSortType": "CREATE", "optionCombinationGroupNames": {"optionGroupName1": "규격"},

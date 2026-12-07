@@ -155,7 +155,7 @@ async def build_group(conn, prs, flavors, cat, guide, is_tea, dry=False, per_fla
           "brandName": base_pr["brand"], "manufacturerName": base_pr["brand"],
           "taxType": "TAX", "saleType": "NEW", "minorPurchasable": True,
           "productInfoProvidedNotice": nt,
-          "afterServiceInfo": {"afterServiceTelephoneNumber": "010-2560-1411", "afterServiceGuideContent": "상품 상세페이지 참조"},
+          "afterServiceInfo": {"afterServiceTelephoneNumber": "010-7931-7429", "afterServiceGuideContent": "상품 상세페이지 참조"},
           "seoInfo": {"sellerTags": [{"text": t} for t in tags[:10]]},
           "commonDetailContent": html,
           "specificProducts": specifics,
