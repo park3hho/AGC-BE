@@ -58,7 +58,7 @@ assert old in src
 src = src.replace(old, old + '\n            photos = [prow["photo_url"]] + list(photos)')
 old = "PCAT = {}"
 assert old in src
-src = src.replace(old, "PCAT = {417: (59624, '스틱/빼빼로/막대과자'), 421: (59628, '과자쿠키'), 422: (59624, '스틱/빼빼로/막대과자'), 427: (72900, '기타스낵'), 435: (72900, '기타스낵')}", 1)
+src = src.replace(old, "PCAT = {417: (59624, '스틱/빼빼로/막대과자'), 421: (59628, '과자쿠키'), 422: (59624, '스틱/빼빼로/막대과자'), 427: (72900, '기타스낵'), 435: (72900, '기타스낵'), 787: (72900, '기타스낵'), 818: (72900, '기타스낵'), 823: (72900, '기타스낵'), 824: (72900, '기타스낵')}", 1)
 old = '            tags = make_tags(pr, catname, is_tea)'
 assert old in src
 src = src.replace(old, """            for it, (sp, total, name, r) in zip(body["items"], pr["specs"]):

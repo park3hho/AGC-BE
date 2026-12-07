@@ -154,7 +154,7 @@ async def main(args):
             log(f"== {key} {pr['pname']} | cat {cat} {catname} | 무료배송 | tags {len(tags)} {tags} | " + str([(i['itemName'], i['salePrice'], i['externalVendorSku']) for i in body['items']]))
             if dry:
                 json.dump(body, open(f"/private/market/cpnew_{pr['code']}.json", "w"), ensure_ascii=False); continue
-            for attempt in range(2):
+            for attempt in range(3):
                 try:
                     r = await call("POST", SP, "", body)
                     msg = r.get("message") or ""
@@ -163,6 +163,19 @@ async def main(args):
                         DONE.add(key); open("/private/market/cp_done.txt", "a").write(f"{key}|{r.get('data')}\n"); break
                     if attempt == 0 and body["brand"] and not body.get("brandId") and ("브랜드" in msg or "MPN/GTIN" in msg):
                         log("   retry without brand"); body["brand"] = ""; continue
+                    if attempt >= 1 and "감지되었습니다" in msg and not body.get("brandId") and not body.get("_stripped"):
+                        # 쿠팡이 상품명에서 다른 철자의 등록 브랜드(웨이룽→웨이롱 등)를 감지 — 바코드 없는 브랜드 상품은 상품명에서 브랜드 말을 뺀다 (2026-12-07)
+                        words = {pr["brand"]} | set(re.findall(r"브랜드 '([^']+)'", msg)) | {"웨이룽", "웨이롱"}
+                        def _st(s):
+                            for w in words:
+                                if w: s = s.replace(w, "")
+                            return re.sub(r"\s{2,}", " ", s).strip()
+                        for k in ("sellerProductName", "displayProductName", "generalProductName"):
+                            body[k] = _st(body[k])
+                        for it in body["items"]:
+                            it["itemName"] = _st(it["itemName"])
+                        body["_stripped"] = True
+                        log(f"   retry with brand word removed: {body['displayProductName'][:60]}"); body.pop("_stripped"); continue
                     break
                 except Exception as e:
                     log(f"   ERR {str(e)[:300]}"); break
