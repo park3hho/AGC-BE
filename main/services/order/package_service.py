@@ -28,7 +28,7 @@ def package_dict(k: PurchasePackage) -> dict:
 async def gate(p: TaobaoPurchase, package_count: int | None = None) -> dict:
     """소포 입고 현황 — {packages, arrived, need, complete}.
     소포 기록이 없으면: package_count 가 2 이상이면 complete=False(덜 기록됨), 아니면 None(구매 상태만으로 판단)."""
-    pk = await PurchasePackage.filter(purchase_id=p.id).order_by("id")
+    pk = await PurchasePackage.filter(purchase_id=p.id).exclude(status="returned").order_by("id")   # returned = 파손·거절로 판매처에 반송·환불 끝난 소포 (12-10) — 입고 판단에서 뺀다
     cnt = package_count if package_count is not None else p.package_count
     if not pk:
         return {"packages": 0, "arrived": 0, "need": cnt or 0, "complete": None if not cnt or cnt <= 1 else False}

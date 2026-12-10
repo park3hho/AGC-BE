@@ -73,7 +73,7 @@ class PurchasePackage(BaseModel):
     purchase = fields.ForeignKeyField("models.TaobaoPurchase", related_name="packages", on_delete=fields.CASCADE)
     courier = fields.CharField(max_length=50, null=True)            # 중국 택배사
     tracking_no = fields.CharField(max_length=60)                   # 중국 운송장
-    status = fields.CharField(max_length=12, default="shipped")     # shipped 운송 중 · arrived 창고 입고 · problem
+    status = fields.CharField(max_length=12, default="shipped")     # shipped 운송 중 · arrived 창고 입고 · problem 이상 · returned 반송·환불 끝(입고 판단에서 뺌)
     shipped_at = fields.DatetimeField(null=True)
     arrived_at = fields.DatetimeField(null=True)
     last_text = fields.CharField(max_length=500, null=True)         # 마지막 물류 문구 (cn-sync 는 원문 — 택배 기사 이름·전화 포함 가능, 채팅·로그 출력 금지)
