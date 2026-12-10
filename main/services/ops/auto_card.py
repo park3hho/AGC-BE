@@ -5,7 +5,7 @@
   (알리페이 잔액 결제는 저장할 때 이미 settled — 대상 아님)
 후보: FIN GET /svc/card-transactions?q=taobao (가맹점 ALP*Taobao, 취소 제외, 대조 기준 줄)
 맞춤: 결제 시각 ±15분 + 금액이 예상 원화의 ±5% — 여럿이면 시각이 가장 가까운 것. 한 승인은 한 기록에만.
-  예상 원화 = 저장된 추정 charged_krw → 결제창 원화(pay_currency KRW) → 위안 × 204.4 순.
+  예상 원화 = 저장된 추정 charged_krw → 결제창 원화(pay_currency KRW) → 위안 × (당일 하나 환율 × 1.01, 2026-12-10 사용자 확정) 순.
 맞으면: charged_krw = 승인 금액, charged_status "approved", charged_at = 승인 시각,
         charged_source "현대카드 승인 {금액}원 ({가맹점} {MM-DD HH:MM}, FIN 카드 #{id} 자동 대조)"
         → FIN 지출 다시 보내기(kick) → AI 알림 card_confirmed:{purchase|jiyun}:{id} (info).
@@ -28,7 +28,7 @@ FIN_KEY = os.getenv("FIN_EXPENSE_KEY", "")
 WINDOW = timedelta(minutes=15)
 AMOUNT_TOL = 0.05
 LOOKBACK_DAYS = 45
-CARD_RATE = Decimal("204.4")      # 카드 결제 추정 환율 (ops-check.md 와 같음)
+CARD_MARKUP = Decimal("1.01")     # 카드 결제 가산 — 당일 하나 환율 × 1.01 (11~12월 실측 0.8~1.4%, 평균 약 0.9%, 2026-12-10)
 MERCHANT_Q = "taobao"
 USED_RE = re.compile(r"FIN 카드 #(\d+)")
 
@@ -48,13 +48,13 @@ def _card_dt(it: dict) -> Optional[datetime]:
     return d.replace(hour=int(t[:2]), minute=int(t[2:4]), second=int(t[4:6]), tzinfo=KST)
 
 
-def _expected(x, cny) -> Optional[int]:
+def _expected(x, cny, rate: Decimal) -> Optional[int]:
     if x.charged_krw:
         return int(x.charged_krw)
     if (x.pay_currency or "").upper() == "KRW" and x.pay_amount:
         return int(x.pay_amount)
     if cny:
-        return int((Decimal(cny) * CARD_RATE).quantize(Decimal("1")))
+        return int((Decimal(cny) * rate).quantize(Decimal("1")))
     return None
 
 
@@ -83,6 +83,8 @@ async def run_once() -> dict:
     import asyncio
     cards = await asyncio.to_thread(_fetch_card, start)
     out["candidates"] = len(cards)
+    from services.pricing.exchange_rate_service import ExchangeRateService
+    rate = (await ExchangeRateService.current_rate()) * CARD_MARKUP     # 우리가 매일 확인하는 환율 × 1.01
     # 이미 다른 기록에 쓴 승인
     used: set[int] = set()
     for M in (TaobaoPurchase, JiyunShipment):
@@ -91,7 +93,7 @@ async def run_once() -> dict:
     pool = [(c, _card_dt(c)) for c in cards if c.get("amount") and c["amount"] > 0 and c["id"] not in used]
 
     for kind, x, at, cny in sorted(targets, key=lambda t: t[2]):
-        exp = _expected(x, cny)
+        exp = _expected(x, cny, rate)
         if not at or not exp:
             continue
         best = None
