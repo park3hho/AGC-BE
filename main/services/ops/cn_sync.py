@@ -68,21 +68,48 @@ async def _alert(key: str, kind: str, title: str, body: str | None, level: str, 
         created.append(key)
 
 
-async def sync(inbound: list[dict], consign: list[dict], taken_at: datetime | None = None) -> dict:
+async def sync(inbound: list[dict], consign: list[dict], taken_at: datetime | None = None,
+               warehoused: list[dict] | None = None, auth: dict | None = None) -> dict:
     now = datetime.now(timezone.utc)
     inbound = [c for c in inbound if isinstance(c, dict)]
     consign = [c for c in consign if isinstance(c, dict)]
+    warehoused = [c for c in (warehoused or []) if isinstance(c, dict)]   # 已入仓待集运(WAIT_COMBINE): 창고에 들어왔지만 집운 운임을 아직 안 낸 소포 {trade_ids, mail_no, courier, weight} (12-10 21시 입고 6건 누락 수정)
 
     # --- 구매 찾기 (taobao_order_no) ---
     ids: set[str] = set()
-    for c in inbound:
+    for c in inbound + warehoused:
         ids.update(str(t) for t in (c.get("trade_ids") or []) if t)
     for c in consign:
         if c.get("trade_id"):
             ids.add(str(c["trade_id"]))
     purchases = {p.taobao_order_no: p for p in await TaobaoPurchase.filter(taobao_order_no__in=list(ids or ["-"]), deleted_at=None)}
+    # 주문번호가 없거나 구매에 안 붙는 입고 소포는 운송장으로 한 번 더 찾는다 (두 번째 상자가 상품 연결 없이 따로 뜨는 경우, 소포를 이미 운송장으로 기록해 둔 때)
+    wh_orphans: list[dict] = []
+    by_mail_extra: dict[str, TaobaoPurchase] = {}
+    for c in warehoused:
+        mail = str(c.get("mail_no") or "").strip()
+        if not mail or any(str(t) in purchases for t in (c.get("trade_ids") or [])):
+            continue
+        k = await PurchasePackage.get_or_none(tracking_no=mail)
+        pp = (await TaobaoPurchase.get_or_none(id=k.purchase_id, deleted_at=None)) if k else await TaobaoPurchase.get_or_none(cn_tracking_no=mail, deleted_at=None)
+        if pp:
+            by_mail_extra[mail] = pp
+            purchases.setdefault(pp.taobao_order_no, pp)
+        else:
+            wh_orphans.append(c)
     orders = {o.id: o for o in await MarketOrder.filter(id__in=list({p.order_id for p in purchases.values()}) or [0])}
     unmatched = sorted(i for i in ids if i not in purchases)
+    # 입고 소포를 구매별로 (한 구매에 소포 여럿 = 한 장씩 따로)
+    wh_by_p: dict[int, dict[str, dict]] = {}
+    for c in warehoused:
+        mail = str(c.get("mail_no") or "").strip()
+        if not mail:
+            continue
+        tgt = [purchases[str(t)] for t in (c.get("trade_ids") or []) if str(t) in purchases]
+        if not tgt and mail in by_mail_extra:
+            tgt = [by_mail_extra[mail]]
+        for pp in tgt:
+            wh_by_p.setdefault(pp.id, {})[mail] = {"mail": mail, "courier": (c.get("courier") or None) and str(c["courier"])[:50]}
 
     # --- 구매별 소포 모으기 ---
     by_p: dict[int, list[dict]] = {}
@@ -118,7 +145,7 @@ async def sync(inbound: list[dict], consign: list[dict], taken_at: datetime | No
         uniq = {x["mail"]: x for x in parcels}
         parcels = list(uniq.values())
         existing = {k.tracking_no: k for k in await PurchasePackage.filter(purchase_id=pid)}
-        multi = bool(existing) or len(parcels) >= 2 or (p.package_count or 0) >= 2
+        multi = bool(existing) or len(parcels) >= 2 or (p.package_count or 0) >= 2 or pid in wh_by_p   # 같은 구매의 다른 소포가 이미 창고에 들어와 있으면 소포별로 저장
         prev_text, prev_stage = p.cn_last_text, p.cn_stage
         changed_any = False
 
@@ -217,6 +244,80 @@ async def sync(inbound: list[dict], consign: list[dict], taken_at: datetime | No
             hrs = int((now - bought).total_seconds() // 3600)
             await _alert(f"cn_seller_late:{p.id}", "cn_seller_late", f"판매처 미발송 {hrs}시간 — {order_code}",
                          f"구매 {hrs}시간째 발송 전 — 판매처 문의 또는 재구매 판단", "action", order_code, created)
+
+    # --- 창고 입고 확인 (已入仓待集运 목록에 나온 소포) ---
+    res.update({"seen_warehoused": len(warehoused), "arrived_now": 0, "arrived_parcels": 0, "warehoused_partial": 0, "warehoused_already": 0,
+                "orphan_parcels": 0, "matched_by_mail": len(by_mail_extra)})
+    for pid, wmap in wh_by_p.items():
+        p = purchases_by_id.get(pid) or next((x for x in purchases.values() if x.id == pid), None)
+        if not p:
+            continue
+        if p.cn_status in ("cancelled", "problem"):
+            res["skipped_closed"] += 1
+            continue
+        if p.cn_status == "arrived":
+            res["warehoused_already"] += 1
+            continue
+        await p.refresh_from_db()
+        order_code = orders[p.order_id].code if p.order_id in orders else None
+        existing = {k.tracking_no: k for k in await PurchasePackage.filter(purchase_id=pid)}
+        multi = bool(existing) or len(wmap) >= 2 or (p.package_count or 0) >= 2 or pid in seen_p
+        if multi:
+            if not existing and p.cn_tracking_no and p.cn_tracking_no not in wmap:   # 구매에 이미 적힌 운송장은 소포 1 로 같이 남긴다 (아직 안 들어온 것으로)
+                k0 = await PurchasePackage.create(purchase_id=pid, tracking_no=p.cn_tracking_no, courier=p.cn_courier, source="manual",
+                                                  status="shipped", shipped_at=p.shipped_at, first_seen_at=now, last_seen_at=now, last_changed_at=now)
+                existing[k0.tracking_no] = k0
+            for mail, x in wmap.items():
+                k = existing.get(mail)
+                if not k:
+                    k = await PurchasePackage.create(purchase_id=pid, tracking_no=mail, courier=x["courier"], status="arrived", arrived_at=now,
+                                                     shipped_at=p.shipped_at or now, stage="ARRIVED", first_seen_at=now, last_seen_at=now,
+                                                     last_changed_at=now, source="mtop_warehoused", last_text="창고 입고 (已入仓待集运)")
+                    existing[mail] = k
+                    res["new_parcels"] += 1
+                    res["arrived_parcels"] += 1
+                elif k.status != "arrived":
+                    await k.update_from_dict({"status": "arrived", "arrived_at": k.arrived_at or now, "stage": "ARRIVED", "last_seen_at": now,
+                                              "last_changed_at": now, "last_text": "창고 입고 (已入仓待集运)", "abnormal_reason": None}).save()
+                    res["arrived_parcels"] += 1
+            cnt = max(p.package_count or 0, len([k for k in existing.values() if k.status != "returned"]))
+            if cnt != (p.package_count or 0):
+                p.package_count = cnt
+                await p.save()
+            from services.order.package_service import _recompute
+            from services.order.order_service import actor_of
+            await _recompute(p, actor_of(auth))
+            await p.refresh_from_db()
+            if p.cn_status == "arrived":
+                res["arrived_now"] += 1
+                await _alert(f"cn_arrived:{pid}", "cn_arrived", f"창고 입고 확인 — {order_code}", f"소포 {len(existing)}개 모두 입고 (已入仓待集运)", "info", order_code, created)
+            else:
+                res["warehoused_partial"] += 1
+        else:
+            from schemas.taobao_purchase import TaobaoPurchaseUpdate
+            from services.order.purchase_service import TaobaoPurchaseService
+            await TaobaoPurchaseService.update(pid, TaobaoPurchaseUpdate(cn_status="arrived"), auth or {})
+            await TaobaoPurchase.filter(id=pid).update(cn_stage="ARRIVED", cn_last_changed_at=now, status_checked_at=taken_at or now)
+            res["arrived_now"] += 1
+            res["arrived_parcels"] += 1
+            await _alert(f"cn_arrived:{pid}", "cn_arrived", f"창고 입고 확인 — {order_code}", "소포 1개 입고 (已入仓待集运)", "info", order_code, created)
+
+    # 주문에 안 붙고 운송장으로도 못 찾은 입고 소포 — 구매 후보를 알림에 제안 (한 운송장당 한 번)
+    for c in wh_orphans:
+        mail = str(c.get("mail_no") or "").strip()
+        cour = str(c.get("courier") or "")
+        cands = []
+        for pp in await TaobaoPurchase.filter(deleted_at=None, cn_status__in=["ordered", "shipped"], order__is_test=False).exclude(refund_status="success").order_by("-id").limit(80):
+            npk = await PurchasePackage.filter(purchase_id=pp.id).exclude(status="returned").count()
+            if (not pp.cn_tracking_no) or npk < (pp.package_count or 0) or (pp.package_count or 0) >= 2:
+                o = await MarketOrder.get_or_none(id=pp.order_id)
+                hint = 0 if (cour and pp.cn_courier and cour[:2] in str(pp.cn_courier)) else 1
+                cands.append((hint, -pp.id, o.code if o else f"purchase:{pp.id}"))
+        cands.sort()
+        res["orphan_parcels"] += 1
+        await _alert(f"cn_unmatched_parcel:{mail}", "cn_unmatched_parcel", f"주문에 안 붙은 입고 소포 {mail[-6:]}",
+                     "창고에 들어왔는데 구매와 연결이 없는 소포 — 후보(운송장 미등록·소포 수 부족 구매): " + (", ".join(c3[2] for c3 in cands[:5]) or "없음") + ". 소포를 해당 구매에 소포로 추가하세요(POST /taobao-purchases/{id}/packages).",
+                     "action", None, created)
 
     # 확인용: 발송 전·운송 중인데 이번에 어느 목록에도 안 나온 구매 수 (이미 창고 입고 처리됐거나 소포 목록이 비는 경우)
     active = await TaobaoPurchase.filter(deleted_at=None, cn_status__in=["ordered", "shipped"], order__is_test=False).exclude(refund_status="success").values_list("id", "taobao_order_no")

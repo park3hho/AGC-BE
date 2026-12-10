@@ -88,10 +88,10 @@ async def cn_sync(body: CnSyncIn, auth=Depends(require_ops)):
     응답에 받는 사람·택배 기사 정보는 없다 (숫자와 주문번호만)."""
     try:
         from services.ops.cn_sync import sync
-        r = await sync(body.inbound, body.consign, body.taken_at)
+        r = await sync(body.inbound, body.consign, body.taken_at, body.warehoused, auth)
         r['health'] = await _save_health(body.health)
         logger.info(f"중국 구간 동기화: inbound={r['seen_inbound']} consign={r['seen_consign']} matched={r['matched']} "
-                    f"unmatched={len(r['unmatched'])} new_parcels={r['new_parcels']} changed={r['changed']} alerts={r['alerts_created']}")
+                    f"warehoused={r.get('seen_warehoused')} arrived_now={r.get('arrived_now')} unmatched={len(r['unmatched'])} new_parcels={r['new_parcels']} changed={r['changed']} alerts={r['alerts_created']}")
         return success(**r)
     except HTTPException:
         raise

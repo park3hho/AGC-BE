@@ -87,6 +87,7 @@ class CnSyncIn(BaseModel):
     taken_at: Optional[datetime] = None
     inbound: list[dict] = Field(default_factory=list, max_length=500)
     consign: list[dict] = Field(default_factory=list, max_length=500)
+    warehoused: list[dict] = Field(default_factory=list, max_length=500)   # 已入仓待集运(WAIT_COMBINE) 소포 {trade_ids, mail_no, courier, weight} — 창고 입고 확인 (12-10 21시 입고 6건 누락 수정)
     health: list[dict] = Field(default_factory=list, max_length=100)   # 호출 기록 [{kind, ok, ret, count, ms}] (2026-12-10, 없으면 무시)
 
 
