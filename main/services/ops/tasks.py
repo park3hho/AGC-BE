@@ -293,9 +293,9 @@ async def compute(include_test: bool = False) -> dict:
 # 루틴은 회차 맨 앞에서 GET /ops/check-mode 를 부르고, full 일 때만 플레이북을 읽고 정식 점검을 한다.
 URGENT_TYPES = ("claim", "confirm", "naver_delay", "import_decl", "cancel_followup", "purchase",
                 "jiyun_pay_notice", "invoice", "jiyun_record")
-RUN_EVERY_MIN = 45       # 루틴 간격 (11-19 사용자 "45분 단위", 00:00 기준 격자 00:00·00:45·01:30 …)
-NEW_WINDOW_MIN = 55      # 새 주문·클레임을 full 로 잡는 창 — 회차 간격(45분)보다 넉넉히
-DAILY_FULL_H = 4         # 강제 정식 점검은 하루 한 번 04:30 회차 (사용자 11-19 정정) — 04:00 주문 놓침 점검(risk 알림) 바로 뒤, 서버가 모르는 브라우저 변화 확인
+RUN_EVERY_MIN = 120      # 루틴 간격 (12-10 사용자: 2시간마다, 낮 07·09·11·13·15·17·19·21시에만 — 밤에는 돌리지 않음)
+NEW_WINDOW_MIN = 135     # 새 주문·클레임을 full 로 잡는 창 — 회차 간격(2시간)보다 넉넉히
+DAILY_FULL_H = 7         # 강제 정식 점검은 하루 한 번, 그날 첫 회차 07시대 (12-10 사용자: 밤 회차 폐지로 04:30 → 07:00) — 서버가 모르는 브라우저 변화 확인
 NIGHT = range(1, 8)       # 01~07시: 할 일 없으면 skip (idle 과 같음, 표시만 다름)
 
 
@@ -330,12 +330,12 @@ async def check_mode(now: datetime | None = None) -> dict:
     sent_decl = await ImportDeclaration.filter(deleted_at=None, status="sent").count()   # 전송 뒤 접수 전 — 오류통보는 통관 전에 고쳐야 함
     if reasons:
         mode = "full"
-    elif k.hour == DAILY_FULL_H and k.minute >= 30:
-        mode, reasons = "full", ["하루 한 번 정식 점검 (04:30 이후 첫 회차, 브라우저로만 보이는 변화 확인)"]
-    elif (t["counts"].get("jiyun_pay_wait") or t["counts"].get("dispatch_check") or sent_decl) and ((k.hour * 60 + k.minute) // RUN_EVERY_MIN) % 2 == 0:
+    elif k.hour == DAILY_FULL_H:
+        mode, reasons = "full", ["하루 한 번 정식 점검 (07시 첫 회차, 브라우저로만 보이는 변화 확인)"]
+    elif (t["counts"].get("jiyun_pay_wait") or t["counts"].get("dispatch_check") or sent_decl):
         why = [w for w, n in (("집운 결제 대기", t["counts"].get("jiyun_pay_wait")), ("출고 대기", t["counts"].get("dispatch_check")),
                                ("수입신고 접수 전", sent_decl)) if n]
-        mode, reasons = "full", [" · ".join(why) + f" 있음 → 두 회차에 한 번({RUN_EVERY_MIN * 2}분마다) 확인"]
+        mode, reasons = "full", [" · ".join(why) + f" 있음 → 이번 회차({RUN_EVERY_MIN}분 간격)에 확인"]
     elif k.hour in NIGHT:
         mode, reasons = "skip", ["밤 회차 — 할 일 없음"]
     else:
