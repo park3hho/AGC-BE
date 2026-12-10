@@ -29,7 +29,9 @@ TASK_TYPE = {
     "stock_aging": ("재고 14일 넘음", "action", 85),
     "jiyun_pay_wait": ("집운 결제 대기 (사용자)", "wait", 88),
     "refund_wait": ("환불 결과 대기", "wait", 90),
-    "cn_track": ("중국 물류 확인", "wait", 95),
+    "cn_track": ("중국 물류 확인 (묶음 일부 입고)", "wait", 95),
+    "cn_sync_due": ("중국 구간 동기화", "wait", 93),
+    "cn_exception": ("중국 물류 예외 확인", "wait", 94),
 }
 STOCK_AGING_DAYS = 14
 CANCEL_LOOKBACK_DAYS = 7

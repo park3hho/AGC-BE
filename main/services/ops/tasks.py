@@ -220,27 +220,42 @@ async def compute(include_test: bool = False) -> dict:
         items.append(_task("claim", os_, a.title, (a.body or "")[:300] or None,
                            target={"kind": "alert", "id": a.id, "code": a.key}, since=_iso(a.first_at)))
 
-    # 9) 중국 물류 확인 (판매처 발송 전 · 운송 중 구매) — 묶음 단위로 이미 넣은 주문은 건너뜀
-    in_bundle_track = {i for t in items if t["type"] == "cn_track" for i in t["order_ids"]}
-    for o in real:
-        if o.id in in_bundle_track:
-            continue
-        for p in buys.get(o.id, []):
-            if p.cn_status in ("ordered", "shipped"):
-                pk = await PurchasePackage.filter(purchase_id=p.id).order_by("id")
-                if pk:
-                    got = sum(1 for k in pk if k.status == "arrived")
-                    need = max(len(pk), p.package_count or 0)
-                    left = ", ".join(f"{k.courier or ''} {k.tracking_no}".strip() + (f" ({k.last_text})" if k.last_text else "")
-                                     for k in pk if k.status != "arrived")
-                    detail = f"소포 {got}/{need} 입고 · 남은 것: {left or '기록 안 된 소포'}"
-                else:
-                    detail = p.cn_last_text or (f"{p.cn_courier or ''} {p.cn_tracking_no or ''}".strip() or None)
-                items.append(_task("cn_track", [o], {"ordered": "판매처 발송 전", "shipped": "운송 중"}[p.cn_status],
-                                   detail,
-                                   target={"kind": "purchase", "id": p.id, "code": p.taobao_order_no},
-                                   since=_iso(p.status_checked_at or p.updated_at)))
-
+    # 9) 중국 구간 — 구매마다 물류 화면을 열던 'cn_track' 을 없애고(2026-12-10 사용자: 서버 동기화로 교체),
+    #    동기화(POST /ops/cn-sync)가 2시간 안에 안 돌았으면 cn_sync_due 1건 + 예외(이상 소포·정체·미발송 지연·동기화 목록에 없음)만 cn_exception.
+    #    묶음 일부 입고용 cn_track(target.kind=bundle) 은 위 8-1 에 그대로 있다.
+    import re as _re
+    from models.ops.health import TaobaoHealth
+    now_utc = datetime.now(timezone.utc)
+    active_p = [(o, p) for o in real for p in buys.get(o.id, []) if p.cn_status in ("ordered", "shipped")]
+    if active_p:
+        last_sync = await TaobaoHealth.filter(kind__in=["cn_inbound", "cn_consign"], ok=True).order_by("-created_at").first()
+        last_at = last_sync.created_at if last_sync else None
+        mt = [p.status_checked_at for _, p in active_p if p.status_source == "mtop" and p.status_checked_at]
+        if mt and (not last_at or max(mt) > last_at):
+            last_at = max(mt)
+        if not last_at or now_utc - last_at > timedelta(minutes=CN_SYNC_EVERY_MIN):
+            why = "아직 한 번도 안 돌았음" if not last_at else f"마지막 {_kst(last_at)} — {int((now_utc - last_at).total_seconds() // 60)}분 전"
+            items.append(_task("cn_sync_due", [], f"중국 구간 동기화 필요 ({why})",
+                               "cn-sync.md 수집 코드 → POST /ops/cn-sync (집운 목록 mtop 2~3번, 구매마다 화면 열지 않음)",
+                               target={"kind": "cn_sync", "id": None, "code": "cn-sync"}, since=_iso(last_at)))
+        for o, p in active_p:
+            bought = p.purchased_at or p.created_at
+            hrs = (now_utc - bought).total_seconds() / 3600 if bought else 0
+            chg = p.cn_last_changed_at
+            why = None
+            if p.cn_stage == "ABNORMAL":
+                why = "이상 소포 (물류 화면 확인)"
+            elif p.cn_stage and p.cn_stage != "WAREHOUSE_PROCESS" and chg and now_utc - chg > timedelta(hours=CN_STALLED_H):
+                why = f"{CN_STALLED_H // 24}일 이상 이동 없음"
+            elif (p.cn_status == "ordered" or p.cn_stage == "SELLER_NOT_SHIPPED") and hrs > CN_SELLER_LATE_H:
+                why = f"판매처 미발송 {int(hrs)}시간"
+            elif p.cn_stage is None and last_at and hrs > 6:
+                why = "동기화 목록에 안 나옴 (창고에 이미 있거나 누락)"
+            if not why:
+                continue
+            txt = _re.sub(r"\d{7,}", "***", p.cn_last_text or "")[:120] or None   # 택배 기사 전화 등 숫자열은 가림
+            items.append(_task("cn_exception", [o], why, txt, target={"kind": "purchase", "id": p.id, "code": p.taobao_order_no},
+                               since=_iso(chg or p.status_checked_at or p.updated_at)))
     # 10) 집운 출고 확인 · 송장 → 마켓 발송처리
     for o in real:
         for j in jy.get(o.id, []):
@@ -296,6 +311,9 @@ URGENT_TYPES = ("claim", "confirm", "naver_delay", "import_decl", "cancel_follow
 RUN_EVERY_MIN = 120      # 루틴 간격 (12-10 사용자: 2시간마다, 낮 07·09·11·13·15·17·19·21시에만 — 밤에는 돌리지 않음)
 NEW_WINDOW_MIN = 135     # 새 주문·클레임을 full 로 잡는 창 — 회차 간격(2시간)보다 넉넉히
 DAILY_FULL_H = 7         # 강제 정식 점검은 하루 한 번, 그날 첫 회차 07시대 (12-10 사용자: 밤 회차 폐지로 04:30 → 07:00) — 서버가 모르는 브라우저 변화 확인
+CN_SYNC_EVERY_MIN = 130   # 중국 구간 동기화 주기 — 루틴 간격(2시간)보다 조금 넉넉히 (2026-12-10)
+CN_STALLED_H = 72        # 소포 문구가 이만큼 안 바뀌면 예외
+CN_SELLER_LATE_H = 48     # 판매처 미발송이 이만큼 넘으면 예외
 NIGHT = range(1, 8)       # 01~07시: 할 일 없으면 skip (idle 과 같음, 표시만 다름)
 
 
