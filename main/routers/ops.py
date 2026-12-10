@@ -15,7 +15,7 @@ from core.permissions import Feature
 from core.response_utils import success
 from models.order.bundle import JiyunBundle
 from models.order.order import MarketOrder
-from schemas.ops import AlertIn, AlertPatch, BundleNoticeIn, CnSyncIn, JiyunSyncIn, OrderMarkIn
+from schemas.ops import AlertIn, AlertPatch, BundleNoticeIn, CnSyncIn, JiyunSyncIn, OrderMarkIn, TaobaoHealthIn
 from services.ops import alerts as alert_service
 from services.ops import tasks as task_service
 from services.ops.deadline import STAGES
@@ -72,6 +72,7 @@ async def jiyun_sync(body: JiyunSyncIn, auth=Depends(require_ops)):
     try:
         from services.ops.jiyun_sync import sync
         r = await sync(body.orders, body.details, body.traces, auth)
+        r['health'] = await _save_health(body.health)
         logger.info(f"집운 동기화: seen={r['seen']} dispatched={len(r['dispatched'])} new_paid={len(r['new_paid'])} "
                     f"mismatch={len(r['mismatch'])} need_detail={len(r['need_detail'])} errors={len(r['errors'])}")
         return success(**r)
@@ -88,6 +89,7 @@ async def cn_sync(body: CnSyncIn, auth=Depends(require_ops)):
     try:
         from services.ops.cn_sync import sync
         r = await sync(body.inbound, body.consign, body.taken_at)
+        r['health'] = await _save_health(body.health)
         logger.info(f"중국 구간 동기화: inbound={r['seen_inbound']} consign={r['seen_consign']} matched={r['matched']} "
                     f"unmatched={len(r['unmatched'])} new_parcels={r['new_parcels']} changed={r['changed']} alerts={r['alerts_created']}")
         return success(**r)
@@ -95,6 +97,41 @@ async def cn_sync(body: CnSyncIn, auth=Depends(require_ops)):
         raise
     except Exception as e:
         raise _fail("중국 구간 동기화", e)
+
+async def _save_health(rows: list[dict]) -> dict | None:
+    """수집 코드가 같은 요청에 실어 보낸 호출 기록을 저장 — 실패해도 동기화는 계속 (2026-12-10)."""
+    if not rows:
+        return None
+    try:
+        from services.ops.health import record
+        return await record(rows)
+    except Exception as e:
+        logger.error(f"타오바오 호출 기록 저장 실패: {type(e).__name__}: {e}")
+        return None
+
+
+@router.post("/taobao-health")
+async def post_taobao_health(body: TaobaoHealthIn, auth=Depends(require_ops)):
+    """타오바오 호출·경고 기록 여러 줄 저장 — 접속 이상 문구는 서버가 키워드로 판정 (2026-12-10)."""
+    try:
+        from services.ops.health import record
+        return success(**await record(body.rows, body.source))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _fail("타오바오 호출 기록", e)
+
+
+@router.get("/taobao-health/summary")
+async def get_taobao_health_summary(hours: int = Query(default=24, ge=1, le=168), auth=Depends(require_ops)):
+    """종류별 호출·실패·접속 이상 횟수, 시간대별(KST) 막대, 마지막 접속 이상 시각, 직전 같은 기간 대비 (2026-12-10)."""
+    try:
+        from services.ops.health import summary
+        return success(**await summary(hours))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _fail("타오바오 호출 요약", e)
 
 
 @router.post("/alerts")
