@@ -42,7 +42,10 @@ class TaobaoPurchase(BaseModel):
     arrived_at = fields.DatetimeField(null=True)                    # 집운 창고 입고
     status_source = fields.CharField(max_length=10, default="manual")   # manual(사람·에이전트 입력) · poll(나중에 폴링이 채움)
     status_checked_at = fields.DatetimeField(null=True)             # 폴링이 마지막으로 확인한 때
-    cn_last_text = fields.CharField(max_length=200, null=True)      # 마지막으로 본 물류 문구 (예: "已安检待入库 08:53") — 점검이 메모 대신 여기 (2026-11-19)
+    cn_stage = fields.CharField(max_length=24, null=True)           # 서버 cn-sync 가 정하는 물류 단계 — SELLER_NOT_SHIPPED · IN_TRANSIT · NEAR_WAREHOUSE · WAREHOUSE_PROCESS · ABNORMAL (2026-12-10)
+    cn_eta = fields.CharField(max_length=80, null=True)             # 타오바오가 알려 준 예상 도착 문구 (예: 预计12月12日前送至集运仓)
+    cn_last_changed_at = fields.DatetimeField(null=True)            # 최신 물류 문구·단계가 마지막으로 바뀐 때 (3일 이상 이동 없음 판정용)
+    cn_last_text = fields.CharField(max_length=500, null=True)      # 마지막으로 본 물류 문구 (예: "已安检待入库 08:53") — 점검이 메모 대신 여기 (2026-11-19)
     package_count = fields.IntField(null=True)                      # 판매처가 나눠 보낸 소포 수 ("N个包裹") — 모르면 비움, 소포 기록(purchase_package) 수보다 크면 입고 덜 됨
 
     # 환불 (타오바오 退款) — 메모 태그 '[退款 신청 …]' 대신 (2026-11-19)
@@ -73,7 +76,14 @@ class PurchasePackage(BaseModel):
     status = fields.CharField(max_length=12, default="shipped")     # shipped 운송 중 · arrived 창고 입고 · problem
     shipped_at = fields.DatetimeField(null=True)
     arrived_at = fields.DatetimeField(null=True)
-    last_text = fields.CharField(max_length=200, null=True)         # 마지막 물류 문구
+    last_text = fields.CharField(max_length=500, null=True)         # 마지막 물류 문구 (cn-sync 는 원문 — 택배 기사 이름·전화 포함 가능, 채팅·로그 출력 금지)
+    stage = fields.CharField(max_length=24, null=True)              # cn-sync 단계 (TaobaoPurchase.cn_stage 와 같은 값)
+    eta = fields.CharField(max_length=80, null=True)                # 예상 도착 문구
+    abnormal_reason = fields.CharField(max_length=200, null=True)   # 이상 소포 사유 (拒收·破损·取消订单 등 원문 일부)
+    first_seen_at = fields.DatetimeField(null=True)                 # 서버가 처음 본 때
+    last_seen_at = fields.DatetimeField(null=True)                  # 서버가 마지막으로 본 때
+    last_changed_at = fields.DatetimeField(null=True)               # 최신 문구·단계가 바뀐 때
+    source = fields.CharField(max_length=16, null=True)             # mtop_inbound · manual
     memo = fields.CharField(max_length=300, null=True)
 
     class Meta:

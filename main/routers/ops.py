@@ -15,7 +15,7 @@ from core.permissions import Feature
 from core.response_utils import success
 from models.order.bundle import JiyunBundle
 from models.order.order import MarketOrder
-from schemas.ops import AlertIn, AlertPatch, BundleNoticeIn, JiyunSyncIn, OrderMarkIn
+from schemas.ops import AlertIn, AlertPatch, BundleNoticeIn, CnSyncIn, JiyunSyncIn, OrderMarkIn
 from services.ops import alerts as alert_service
 from services.ops import tasks as task_service
 from services.ops.deadline import STAGES
@@ -79,6 +79,22 @@ async def jiyun_sync(body: JiyunSyncIn, auth=Depends(require_ops)):
         raise
     except Exception as e:
         raise _fail("집운 동기화", e)
+
+
+@router.post("/cn-sync")
+async def cn_sync(body: CnSyncIn, auth=Depends(require_ops)):
+    """구매 후~집운 창고 입고 전 구간 동기화 — 집운 목록 mtop(待入仓·待发货)을 넘기면 서버가 소포 저장 · 단계 · 변화 · 알림을 판단 (2026-12-10).
+    응답에 받는 사람·택배 기사 정보는 없다 (숫자와 주문번호만)."""
+    try:
+        from services.ops.cn_sync import sync
+        r = await sync(body.inbound, body.consign, body.taken_at)
+        logger.info(f"중국 구간 동기화: inbound={r['seen_inbound']} consign={r['seen_consign']} matched={r['matched']} "
+                    f"unmatched={len(r['unmatched'])} new_parcels={r['new_parcels']} changed={r['changed']} alerts={r['alerts_created']}")
+        return success(**r)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _fail("중국 구간 동기화", e)
 
 
 @router.post("/alerts")

@@ -78,3 +78,11 @@ class JiyunSyncIn(BaseModel):
     orders: list[dict] = Field(default_factory=list, max_length=200)
     details: dict[str, dict] = Field(default_factory=dict)       # {tradeId: orderDetail data}
     traces: dict[str, str] = Field(default_factory=dict)         # {tradeId: trace_detail.htm 글자}
+
+class CnSyncIn(BaseModel):
+    """구매 후~집운 창고 입고 전 구간 동기화 (2026-12-10) — 결제용 타오바오 탭의 집운 목록 mtop(待入仓·待发货)을 수집 스크립트가 정리해 넘긴다.
+    inbound: 소포 카드 {trade_ids, mail_no, courier, node, desc, detail, eta, normal, dereliction}
+    consign: 판매처 미발송 주문 {trade_id, seller}"""
+    taken_at: Optional[datetime] = None
+    inbound: list[dict] = Field(default_factory=list, max_length=500)
+    consign: list[dict] = Field(default_factory=list, max_length=500)
