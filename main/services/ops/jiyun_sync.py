@@ -188,6 +188,8 @@ async def sync(orders: list[dict], details: dict | None, traces: dict | None, au
                     body = {"status": "dispatched", "dispatched_at": tr.dispatched_at or now}
                     if hbl and not pending[0].hbl:
                         body["hbl"] = hbl
+                    if not tr.dispatched_at:
+                        tr.dispatched_at = now   # 트레이스 페이지가 슬라이더로 막히면 감지 시각으로 채움 (2026-12-11)
                     await bundle_service.update_bundle(pending[0].id, JiyunBundleUpdate(**body), auth)
                     codes = [c for c in await MarketOrder.filter(id__in=[j.order_id for j in ships]).values_list("code", flat=True)]
                     await raise_alert(f"dispatched:{tr.lp_no}", "dispatched", f"집운 출고 {', '.join(codes)} — 물류번호 {hbl or '없음'}",
