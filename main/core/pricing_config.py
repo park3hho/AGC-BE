@@ -1,6 +1,8 @@
 # core/pricing_config.py
 # 가격 책정 상수 — 판매처 목록 · 기본값. 진실의 원천은 여기.
 
+import math
+from decimal import Decimal
 from enum import Enum
 
 
@@ -55,6 +57,19 @@ FX_HISTORY_SIZE = 30
 
 # 실결제 환율 가산율 (%) — 고시 환율 대비 카드·알리페이 수수료. 실제 결제 내역으로 확정 전까지 0
 DEFAULT_FX_MARKUP_PCT = 0
+
+# 카드 결제 환차 보정 (2026-12-11 사용자 지시: "즈푸바오 잔액결제에서 카드값(알리페이 연동 카드)으로 바꾼 게 1% 넘게 나가니까,
+#   반영해서 기존 판매 가격에서 1.5%씩 다 올려라.") — 타오바오 결제를 알리페이 잔액에서 카드로 바꾸며 실제 결제 환율이 1% 넘게 불어난 만큼을 판매가에 얹는다.
+#   판매가 = 100원 올림한 정책가 × CARD_FX_BUFFER 를 다시 100원 올림 (apply_card_fx_buffer). 매입가(price_cny)·환율·fx_markup_pct 는 그대로 —
+#   fx_markup_pct 에 또 넣으면 이중으로 오른다. 값을 바꾸면 FE constants/pricingConst.js 의 CARD_FX_BUFFER 도 같이 바꾼다.
+#   쓰는 곳: services/pricing/shop_calc.shop_price (자사몰), FE utils/pricing.js (쿠팡·네이버 가격 책정), competitor_service 마진 바닥.
+CARD_FX_BUFFER = Decimal("1.015")
+
+
+def apply_card_fx_buffer(price: int, unit: int = 100) -> int:
+    """이미 unit 단위로 올림한 판매가에 카드 환차 보정을 곱하고 다시 unit 단위로 올림. 12-11 일괄 인상(현재가 × 1.015)과 같은 결과."""
+    return int(math.ceil(Decimal(int(price)) * CARD_FX_BUFFER / unit)) * unit
+
 
 # 판매처별 수수료 기본값 (%, VAT 포함) — 아직 저장 안 된 판매처 설정에 자동으로 넣는다 (2026-10-19 사용자 지정)
 #   쿠팡: 플랫폼 = 식품 카테고리 판매수수료 10.6% + VAT → 11.66. 결제 = 0 (공식 안내상 판매수수료에 포함, 별도 결제수수료 없음)

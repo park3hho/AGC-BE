@@ -55,3 +55,12 @@ docker exec -w /app agc_app python -m scripts.market.upload resubmit <spid> --ap
 - 쿠팡: `cp_detail_swap.py [--apply] [--verify] [--skipfail] [--shard i/n] [--ids spid,...]` — seller-product GET → 모든 item 의 contents 만 바꿔 PUT(requested). 브랜드 감지·GTIN 중복 400 은 실패로 기록만(brandId·바코드는 안 건드림). 승인반려(이미지 못 받음)는 같은 명령 `--force --ids` 로 재요청하면 풀려요.
 - 네이버: `nv_detail_swap.py [--apply] [--groups g,..]` — 판매중 그룹은 commonDetailContent 만 바꿔 PUT(전후 옵션·가격 비교), 판매중지가 섞인 그룹·개별 상품은 판매중(SALE) 원상품만 origin PUT. 판매중지는 안 건드림.
 - 기록: `/private/market/w/cp_swap.jsonl` · `nv_swap.jsonl` (성공은 다시 안 함, `--force` 로 다시).
+
+## 판매가 일괄 +1.5% (2026-12-11 카드 결제 환차 보정)
+
+사용자 지시로 쿠팡·네이버·자사몰 판매가를 현재가 x 1.015(100원 올림)로 한 번에 올렸어요. 앞으로 가격 책정 식에도 같은 보정(CARD_FX_BUFFER, core/pricing_config.py)이 들어 있어요.
+
+- `price_up.py snapshot|plan|before|db|coupang|naver|verify` — 라이브 읽기 → 계획 → DB 먼저 → 쿠팡(vendor-item 가격 전용 API)·네이버(멀티 상품 변경 SALE_PRICE 전용, 100건씩) → 다시 읽어 비교. 기본은 연습, `--apply` 로 실제.
+- 되돌리기: `price_up.py revert db|coupang|naver [--apply]` (변경 전 값은 `backups/price_up_20261211/before.json`, 설명은 같은 폴더 README.txt).
+- 네이버는 상품 목록 검색(POST /v1/products/search, 500개씩)으로 한 번에 읽어요 (상품 하나씩 GET 하면 429).
+

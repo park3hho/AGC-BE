@@ -3,6 +3,7 @@
 - 자사몰은 기본 단위로만 판매 (조사 옵션 1개 = 1단위, 묶음 없음).
 - 상품가 = max(원가 × 1.1, 원가 + 2,000원) ÷ (1 − 0.0352), 100원 단위 올림 (원가 = 옵션 price_cny × 현재 환율)
   → 결제수수료 3.52% 를 뺀 뒤에도 원가의 10% 와 순이익 2,000원 중 큰 쪽이 남는 값 (2026-12-07 하한 추가).
+  → 여기에 카드 결제 환차 보정 × CARD_FX_BUFFER(1.015, core/pricing_config.py) 를 얹고 다시 100원 올림 (2026-12-11 사용자 지시).
 - 운임은 여기서 안 셈 (주문 확정 때 장바구니 전체로 jiyun_estimate.estimate). 대신 옵션 1개 상자의 무게 · 크기 · 부피무게만 —
   실측(option_measure, 합포장 제외 · units 1) 우선, 없으면 jiyun_estimate.estimate_option 예측.
 - 원가는 지금 price_cny (마지막 매입가 연동은 나중)."""
@@ -12,6 +13,7 @@ from decimal import Decimal
 
 from tortoise import Tortoise
 
+from core.pricing_config import apply_card_fx_buffer
 from services.order.measure_service import measure_averages
 from services.pricing import jiyun_estimate
 from services.pricing.exchange_rate_service import ExchangeRateService
@@ -53,9 +55,11 @@ MIN_PROFIT = Decimal("2000")      # 결제수수료 뺀 순이익 하한 (2026-1
 
 
 def shop_price(cost_krw: Decimal) -> int:
-    """원가 10% 와 순이익 2,000원 중 큰 쪽이 수수료(3.52%) 뒤에도 남는 값, 100원 올림."""
+    """원가 10% 와 순이익 2,000원 중 큰 쪽이 수수료(3.52%) 뒤에도 남는 값, 100원 올림, 거기에 카드 환차 보정 ×1.015 후 다시 100원 올림 (2026-12-11).
+    보정은 100원 올림한 값에 곱한다 → 12-11 일괄 인상(현재 자사몰가 × 1.015, 100원 올림)과 같은 결과."""
     target = max(cost_krw * MARKUP, cost_krw + MIN_PROFIT)
-    return int(math.ceil(target / (1 - PAY_FEE) / ROUND_TO) * ROUND_TO)
+    base = int(math.ceil(target / (1 - PAY_FEE) / ROUND_TO) * ROUND_TO)
+    return apply_card_fx_buffer(base, ROUND_TO)
 
 
 async def calc() -> dict:

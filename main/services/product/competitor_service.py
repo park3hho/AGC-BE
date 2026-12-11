@@ -9,7 +9,7 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from core.pricing_config import Platform
+from core.pricing_config import Platform, apply_card_fx_buffer
 from models.order.order import MarketOrder
 from models.order.purchase import TaobaoPurchase
 from models.product.competitor import CompetitorPrice, CompetitorWatch
@@ -119,7 +119,7 @@ class CompetitorService:
                     buy = actual_cny.get(oid, sib if sib is not None else float(o.price_cny))
                     basis = "actual" if oid in actual_cny else ("sibling" if sib is not None else "survey")
                     cost = (buy + float(ship_cny)) * float(fx) * markup
-                    floor = _round_up_100(cost / (1 - fee - MARGIN_FLOOR_PCT / 100))
+                    floor = apply_card_fx_buffer(_round_up_100(cost / (1 - fee - MARGIN_FLOOR_PCT / 100)))   # 카드 환차 보정 ×1.015 (2026-12-11)
                     margin = round((our * (1 - fee) - cost) / our * 100, 1) if our else None
                     profit = round(our * (1 - fee) - cost) if our else None
                     return {"option_id": oid, "option": f"{o.option1} {o.option2 or ''}".strip(), "our_price": our,
