@@ -15,7 +15,7 @@ from tortoise.exceptions import IntegrityError
 from tortoise.expressions import Q
 
 from core.account_crypto import decrypt_secret, encrypt_secret
-from core.settle_config import FAST_SETTLE_ENABLED, FAST_SETTLE_LAG_DAYS, FAST_SETTLE_RATE_PCT
+from core.settle_config import FAST_SETTLE_ENABLED, FAST_SETTLE_LAG_DAYS, FAST_SETTLE_RATE_PCT, FAST_SETTLE_SINCE
 from models.order.order import MarketOrder, OrderEvent, OrderSyncRun
 from models.order.jiyun import JiyunShipment
 from models.order.purchase import TaobaoPurchase
@@ -957,24 +957,28 @@ def order_dict(o: MarketOrder) -> dict:
     }
 
 
-def _fast90(o: MarketOrder, amount: int | None, stage: str, today) -> dict | None:
-    """쿠팡 빠른정산 90% (예상) — 구매확정(매출인식) 다음 날 정산대상액의 90%(내림)가 셀러월렛에 먼저 들어오고,
-    나머지 10%는 기존 정산일(주정산: 30% 유보 지급일 · 월정산: 정산일)에 지급. 쿠팡 API 에 선지급 정보가 없어 계산값.
-    state: scheduled(입금 예정) · received(90% 받음 · 잔액 대기) · settled(잔액까지 끝). 꺼져 있거나 매출인식일·정산액이 없으면 None."""
-    if not FAST_SETTLE_ENABLED or amount is None or not o.settle_recognized_on:
-        return None
+def _is_fast(o: MarketOrder, amount: int | None) -> bool:
+    """쿠팡 빠른정산 방식 대상 — 켜져 있고, 구매확정일(매출인식일)이 FAST_SETTLE_SINCE 이후이며 정산액이 있는 주문."""
+    return bool(FAST_SETTLE_ENABLED and amount is not None and o.settle_recognized_on and o.settle_recognized_on >= FAST_SETTLE_SINCE)
+
+
+def _fast90(o: MarketOrder, amount: int, stage: str) -> dict:
+    """쿠팡 빠른정산 90% (예상) 상세 — 구매확정(매출인식) 다음 날 정산대상액의 90%(내림)가 셀러월렛에 먼저 들어오고,
+    나머지 10%는 마지막 지급일(최종 정산일)에 지급. 쿠팡 API 에 선지급 정보가 없어 계산값(입금 확인 아님).
+    state: scheduled(입금 예정일 전 · stage decided) · received(예정일 지남 · stage paid90) · settled(잔액까지 끝 · stage paid)."""
     fast_amt = amount * FAST_SETTLE_RATE_PCT // 100
     expected = o.settle_recognized_on + timedelta(days=FAST_SETTLE_LAG_DAYS)
-    state = "settled" if stage == "paid" else ("received" if today >= expected else "scheduled")
+    state = {"paid": "settled", "paid90": "received"}.get(stage, "scheduled")
     due = o.settle_final_on or o.settlement_date
     return {"amount": fast_amt, "expected_on": expected.isoformat(), "state": state,
             "balance": amount - fast_amt, "balance_due_on": due.isoformat() if due else None, "estimated": True}
 
 
 def settle_info(o: MarketOrder) -> dict | None:
-    """완료 주문의 정산 단계 (2026-11-11) — 배송완료 → 구매확정 → (쿠팡) 정산 70% → 정산완료.
-    stage: delivered(구매확정 대기) · decided(정산 대기) · paid70(쿠팡 30% 유보 대기) · fast90(쿠팡 빠른정산 90% 받음 · 잔액 10% 대기, 2026-12-11) · paid(끝)
-    쿠팡은 매출내역의 지급예정일·유보액 지급예정일이 지났는지로, 네이버는 건별 정산의 완료일로 본다."""
+    """완료 주문의 정산 단계 (2026-11-11) — 배송완료 → 구매확정 → (쿠팡) 정산 70% 또는 90% → 정산완료.
+    stage: delivered(구매확정 대기) · decided(정산 대기) · paid70(쿠팡 30% 유보 대기) · paid90(쿠팡 빠른정산 90% 입금 예상 · 잔액 10% 대기, 2026-12-11) · paid(끝)
+    쿠팡은 매출내역의 지급예정일·유보액 지급예정일이 지났는지로, 네이버는 건별 정산의 완료일로 본다.
+    쿠팡 빠른정산(FAST_SETTLE_SINCE 이후 구매확정분)은 구매확정 다음 날부터 paid90, 마지막 지급일(최종 정산일)이 되면 paid. 그 외는 기존 70/30 주정산."""
     if o.stage != "done" or o.is_test:
         return None
     today = datetime.now(KST).date()
@@ -986,18 +990,21 @@ def settle_info(o: MarketOrder) -> dict | None:
     if o.market == "coupang":
         if amount is None:
             stage = "delivered"
+        elif _is_fast(o, amount):
+            last = o.settle_final_on or o.settlement_date    # 마지막 지급일
+            if last and today >= last:
+                stage = "paid"
+            elif today >= o.settle_recognized_on + timedelta(days=FAST_SETTLE_LAG_DAYS):
+                stage = "paid90"
+            else:
+                stage = "decided"
+            out["fast90"] = _fast90(o, amount, stage)
         elif o.settle_final_on and today >= o.settle_final_on:
             stage = "paid"
         elif o.settlement_date and today >= o.settlement_date:
             stage = "paid70" if o.settle_final_on else "paid"
         else:
             stage = "decided"
-        fast = _fast90(o, amount, stage, today)
-        if fast:
-            out["fast90"] = fast
-            # 90% 받은 뒤 잔액 10% 대기 — 70% 지급일이 지나도 이미 90% 받았으므로 paid70 대신 fast90 (끝났으면 paid 그대로)
-            if fast["state"] == "received" and stage in ("decided", "paid70"):
-                stage = "fast90"
     elif o.market == "naver":
         if o.settle_paid_on:
             stage = "paid"
@@ -1008,7 +1015,6 @@ def settle_info(o: MarketOrder) -> dict | None:
     else:
         stage = "delivered"
     return {**out, "stage": stage}
-
 
 # 자동 구매확정 예정일 (2026-11-16 사용자: "구매확정 대기 중 상태는 언제쯤 자동 구매확정되는지 일자")
 #   네이버: 배송완료일 + 8일 (구매자가 연장하면 1회 10일씩 최대 3회 — API 에 연장 정보가 없어 반영 못 함, 화면에 안내)

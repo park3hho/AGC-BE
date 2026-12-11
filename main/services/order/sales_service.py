@@ -77,8 +77,10 @@ class SalesService:
             od = order_dict(o)
             amt = od.get("amount") or {}
             fast = (od.get("settle") or {}).get("fast90") or {}
-            fast_in = fast.get("amount", 0) if (fast.get("state") == "received" and not o.stage == "cancelled") else 0   # 빠른정산 90% 먼저 받음 (예상, 2026-12-11)
-            fast_bal = fast.get("balance", 0) if fast_in else 0                                                          # 잔액 10% 대기
+            # 빠른정산 90% 먼저 받을 돈(예상) + 잔액 10% — 정산 대기분 중 겹쳐 보는 부가 집계 (90%+잔액 = 정산액, 정산 합계와 합산 금지, 2026-12-11)
+            fast_live = bool(fast) and fast.get("state") in ("scheduled", "received") and o.stage != "cancelled"
+            fast_in = fast.get("amount", 0) if fast_live else 0
+            fast_bal = fast.get("balance", 0) if fast_live else 0
             cancelled = o.stage == "cancelled"
             ps, js = purchases.get(o.id, []), jiyuns.get(o.id, [])
             est_flags = []
@@ -114,7 +116,7 @@ class SalesService:
                 "product_code": code, "product_name": o.product_name, "option_name": o.option_name, "quantity": o.quantity,
                 "stage": o.stage, "cancelled": cancelled, "claim_type": o.claim_type,
                 "revenue": total, "settlement": settle, "purchase": purchase, "jiyun": jiyun, "profit": profit,
-                "fast_received": fast_in, "fast_balance": fast_bal,
+                "fast_amount": fast_in, "fast_balance": fast_bal,
                 "margin_pct": round(profit / total * 100, 1) if total else None,
                 "estimated": est_flags,
             })
@@ -129,7 +131,7 @@ class SalesService:
                 "revenue": revenue, "settlement": s("settlement"), "purchase": s("purchase"), "jiyun": s("jiyun"),
                 "profit": s("profit"), "margin_pct": round(s("profit") / revenue * 100, 1) if revenue else None,
                 "estimated_lines": sum(1 for r in live if set(r["estimated"]) & {"purchase", "jiyun"}),
-                "fast_received": s("fast_received"), "fast_balance": s("fast_balance"),
+                "fast_amount": s("fast_amount"), "fast_balance": s("fast_balance"),
             }
 
         by_day = defaultdict(list)
