@@ -418,6 +418,22 @@ async def progress_of(order_ids: list[int]) -> dict[int, dict]:
             for oid, s in out.items()}
 
 
+async def _shop_decided(o: MarketOrder, line: dict, actor: dict, run) -> None:
+    """자사몰 구매확정(고객이 누르거나 배송완료 10일 뒤 자동) → 구매확정일(settle_recognized_on)로 기록해 화면이 '구매확정'으로 넘어가게 한다.
+    자사몰은 market_status 가 DELIVERED 에서 끝나 '구매확정 대기'에 계속 머물렀다 (2026-12-12 OR-261124-0001, 사용자 요청)."""
+    at = (line.get("raw") or {}).get("purchase_confirmed_at")
+    if not at or o.settle_recognized_on or o.stage == "cancelled":
+        return
+    if isinstance(at, str):
+        at = datetime.fromisoformat(at)
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    o.settle_recognized_on = at.astimezone(KST).date()
+    await o.save(update_fields=["settle_recognized_on", "updated_at"])
+    by = (line.get("raw") or {}).get("purchase_confirmed_by")
+    await log_event(o, actor, "purchase_decided", f"자사몰 구매확정 — {o.settle_recognized_on} ({'자동 확정' if by == 'auto' else '고객 확정'})" + run_suffix(run),
+                    {**run_tag(run), "confirmed_by": by, "recognized_on": o.settle_recognized_on.isoformat()}, run)
+
 async def upsert_line(line: dict, actor: dict, run) -> str:
     """반환: created · changed · same."""
     fp = receiver_fingerprint(line["pccc"], line["receiver_name"], line["phone"], line["zip"])
@@ -488,6 +504,8 @@ async def upsert_line(line: dict, actor: dict, run) -> str:
     for k, v in {**fields, **secret}.items():
         setattr(o, k, v)
     await o.save()
+    if line["market"] == "shop":
+        await _shop_decided(o, line, actor, run)
     if not diff and not receiver_changed:
         return "same"
     data = {**run_tag(run), "diff": diff}
@@ -1012,6 +1030,8 @@ def settle_info(o: MarketOrder) -> dict | None:
             stage = "decided"
         else:
             stage = "delivered"
+    elif o.market == "shop":   # 자사몰: 고객 확정 또는 배송완료 10일 뒤 자동 확정 → 구매확정일이 있으면 정산 대기 (2026-12-12)
+        stage = "decided" if o.settle_recognized_on else "delivered"
     else:
         stage = "delivered"
     return {**out, "stage": stage}
@@ -1020,8 +1040,8 @@ def settle_info(o: MarketOrder) -> dict | None:
 #   네이버: 배송완료일 + 8일 (구매자가 연장하면 1회 10일씩 최대 3회 — API 에 연장 정보가 없어 반영 못 함, 화면에 안내)
 #   쿠팡: 배송완료일 + 7일 (주말·공휴일 포함)
 #   배송완료일: 마켓 원본(deliveredDate) > 국내 배송 기록 택배 조회 배송완료 > 마켓 상태가 배송완료로 바뀐 걸 수집한 시각
-AUTO_DECIDE_DAYS = {"naver": 8, "coupang": 7}
-DELIVERED_STATUS = {"naver": "DELIVERED", "coupang": "FINAL_DELIVERY"}
+AUTO_DECIDE_DAYS = {"naver": 8, "coupang": 7, "shop": 10}   # 자사몰 10일 = 약관 청약철회 기간(SHOP payment_service.AUTO_CONFIRM_DAYS)
+DELIVERED_STATUS = {"naver": "DELIVERED", "coupang": "FINAL_DELIVERY", "shop": "DELIVERED"}
 
 
 def _raw_delivered(o: MarketOrder) -> datetime | None:
