@@ -54,7 +54,11 @@ async def get_product_categories(auth=Depends(require_auth)):
 
 @router.get("/sources")    # ★ /{product_id} 보다 먼저 — 구매 국가·플랫폼 코드와 화면 이름 (core/source_config.py)
 async def get_product_sources(auth=Depends(require_auth)):
-    return success(countries=SOURCE_COUNTRIES, platforms=SOURCE_PLATFORMS)
+    # in_use — 살아 있는 제품이 쓰는 구매 국가 (위쪽 바 환율을 필요한 통화만 보여 주려고, 2026-12-13)
+    from models.product.product import Product
+    used = await Product.filter(deleted_at=None).distinct().values_list("source_country", flat=True)
+    in_use = [c for c in SOURCE_COUNTRIES if c in set(used)]
+    return success(countries=SOURCE_COUNTRIES, platforms=SOURCE_PLATFORMS, in_use=in_use)
 
 
 @router.get("/next-code")    # ★ /{product_id} 보다 먼저 선언해야 한다
