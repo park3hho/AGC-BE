@@ -44,6 +44,8 @@ def product_dict(p) -> dict:
         "subcategory": p.subcategory,
         "tea_form": p.tea_form,
         "shop_hidden": p.shop_hidden,                       # 자사몰 숨김 (2026-11-26)
+        "source_country": p.source_country,                 # 구매 국가 CN · US · JP (2026-12-13)
+        "source_platform": p.source_platform,               # 구매 플랫폼 taobao · amazon · rakuten · other
         "created_at": p.created_at.isoformat(),
         "updated_at": p.updated_at.isoformat(),
     }

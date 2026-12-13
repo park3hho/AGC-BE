@@ -110,8 +110,15 @@ class ProductService:
         raise HTTPException(status_code=409, detail="제품 코드 발급이 겹쳤습니다. 다시 시도해주세요.")
 
     @staticmethod
-    async def list(q: str | None, page: int, size: int, category: str | None = None, subcategory: str | None = None) -> dict:
+    async def list(
+        q: str | None, page: int, size: int, category: str | None = None, subcategory: str | None = None,
+        source_country: str | None = None, source_platform: str | None = None,
+    ) -> dict:
         qs = alive_products()
+        if source_country:
+            qs = qs.filter(source_country=source_country)
+        if source_platform:
+            qs = qs.filter(source_platform=source_platform)
         if category:
             qs = qs.filter(category=category)
         if subcategory:

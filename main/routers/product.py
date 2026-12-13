@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from core.auth_deps import require_auth, require_feature
 from core.permissions import Feature
 from core.response_utils import success, success_only
+from core.source_config import SOURCE_COUNTRIES, SOURCE_PLATFORMS
 from schemas.product import ProductCreate, ProductUpdate
 from services.product.product_service import ProductService
 from utils.category import CATEGORIES
@@ -31,10 +32,14 @@ async def list_products(
     size: int = Query(default=20, ge=1, le=500),   # 500 = FE requestAll 한 번에 (2026-11-09)
     category: str | None = Query(default=None, max_length=20),     # 대분류 (utils/category.py)
     subcategory: str | None = Query(default=None, max_length=20),  # 소분류 · none = 안 정한 것
+    source_country: str | None = Query(default=None, max_length=2),     # 구매 국가 (core/source_config.py)
+    source_platform: str | None = Query(default=None, max_length=20),   # 구매 플랫폼
     auth=Depends(require_auth),
 ):
     try:
-        return success(**await ProductService.list(q.strip() if q else None, page, size, category, subcategory))
+        return success(**await ProductService.list(
+            q.strip() if q else None, page, size, category, subcategory, source_country, source_platform,
+        ))
     except HTTPException:
         raise
     except Exception as e:
@@ -45,6 +50,11 @@ async def list_products(
 @router.get("/categories")    # ★ /{product_id} 보다 먼저 — 분류 코드와 화면 이름 (utils/category.py)
 async def get_product_categories(auth=Depends(require_auth)):
     return success(categories=CATEGORIES)
+
+
+@router.get("/sources")    # ★ /{product_id} 보다 먼저 — 구매 국가·플랫폼 코드와 화면 이름 (core/source_config.py)
+async def get_product_sources(auth=Depends(require_auth)):
+    return success(countries=SOURCE_COUNTRIES, platforms=SOURCE_PLATFORMS)
 
 
 @router.get("/next-code")    # ★ /{product_id} 보다 먼저 선언해야 한다

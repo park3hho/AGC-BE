@@ -5,6 +5,9 @@ PHOTOS_MAX = 10  # 제품 추가 사진(갤러리) 최대 장수
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from schemas.common import check_photo_url, clean_str
+from core.source_config import (
+    DEFAULT_SOURCE_COUNTRY, DEFAULT_SOURCE_PLATFORM, check_source_country, check_source_platform,
+)
 from utils.category import check_category
 
 
@@ -27,12 +30,32 @@ class ProductCreate(BaseModel):
     category: Optional[str] = Field(default=None, max_length=20)
     subcategory: Optional[str] = Field(default=None, max_length=20)
     tea_form: Optional[str] = Field(default=None, max_length=20)  # 차만
+    # 구매처 (core/source_config.py) — 안 보내면 CN · taobao
+    source_country: str = Field(default=DEFAULT_SOURCE_COUNTRY, max_length=2)
+    source_platform: str = Field(default=DEFAULT_SOURCE_PLATFORM, max_length=20)
     @model_validator(mode="after")
     def validate_category(self):
         if "subcategory" in self.model_fields_set and "category" not in self.model_fields_set and self.subcategory is not None:
             raise ValueError("소분류는 대분류(category)와 같이 보내 주세요.")
         check_category(self.category, self.subcategory, self.tea_form)
         return self
+
+    @field_validator("source_country", "source_platform", mode="before")
+    @classmethod
+    def validate_source_not_null(cls, v, info):
+        if v is None:
+            raise ValueError("구매 국가·구매 플랫폼은 비울 수 없습니다.")
+        return v
+
+    @field_validator("source_country")
+    @classmethod
+    def validate_source_country(cls, v):
+        return check_source_country(v)
+
+    @field_validator("source_platform")
+    @classmethod
+    def validate_source_platform(cls, v):
+        return check_source_platform(v)
 
     @field_validator("manufacturer", "ingredients", "allergens", "shelf_life", "storage", "nutrition")
     @classmethod
@@ -84,12 +107,32 @@ class ProductUpdate(BaseModel):
     category: Optional[str] = Field(default=None, max_length=20)
     subcategory: Optional[str] = Field(default=None, max_length=20)
     tea_form: Optional[str] = Field(default=None, max_length=20)  # 차만
+    # 구매처 (core/source_config.py) — 보낸 것만 바꾼다, null 은 받지 않는다
+    source_country: Optional[str] = Field(default=None, max_length=2)
+    source_platform: Optional[str] = Field(default=None, max_length=20)
     @model_validator(mode="after")
     def validate_category(self):
         if "subcategory" in self.model_fields_set and "category" not in self.model_fields_set and self.subcategory is not None:
             raise ValueError("소분류는 대분류(category)와 같이 보내 주세요.")
         check_category(self.category, self.subcategory, self.tea_form)
         return self
+
+    @field_validator("source_country", "source_platform", mode="before")
+    @classmethod
+    def validate_source_not_null(cls, v, info):
+        if v is None:
+            raise ValueError("구매 국가·구매 플랫폼은 비울 수 없습니다.")
+        return v
+
+    @field_validator("source_country")
+    @classmethod
+    def validate_source_country(cls, v):
+        return check_source_country(v)
+
+    @field_validator("source_platform")
+    @classmethod
+    def validate_source_platform(cls, v):
+        return check_source_platform(v)
 
     @field_validator("manufacturer", "ingredients", "allergens", "shelf_life", "storage", "nutrition")
     @classmethod

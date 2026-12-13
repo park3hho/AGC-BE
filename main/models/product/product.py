@@ -27,6 +27,9 @@ class Product(BaseModel):
     tea_form = fields.CharField(max_length=20, null=True)         # 형태 — 차만 (leaf 찻잎 · bag 티백 · coldbrew 냉침 티백 · powder 가루)
     # 자사몰 숨김 (2026-11-26) — 가격 재정립 전까지 자사몰 목록에서 뺄 제품. 배송비는 전 제품 포함형(운임을 판매가에 포함) 하나뿐
     shop_hidden = fields.BooleanField(default=False)
+    # 구매처 (2026-12-13) — 어느 나라 어느 플랫폼에서 사 오는 상품인가. 값 목록은 core/source_config.py. 기본 CN·taobao = 기존 타오바오 흐름
+    source_country = fields.CharField(max_length=2, default="CN")         # 구매 국가 코드 CN · US · JP
+    source_platform = fields.CharField(max_length=20, default="taobao")   # 구매 플랫폼 코드 taobao · amazon · rakuten · other
     deleted_at = fields.DatetimeField(null=True)                  # 소프트 삭제 시각 — 값이 있으면 목록·상세에서 숨김
 
     class Meta:
