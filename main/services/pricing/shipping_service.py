@@ -38,6 +38,7 @@ from models.product.price_survey import ProductOption
 from services.pricing.exchange_rate_service import ExchangeRateService
 from services.product.price_survey_service import alive_surveys
 from services.product.product_service import alive_products
+from core.source_config import DEFAULT_SOURCE_COUNTRY
 from services.product.serializers import money_cny, product_dict
 from utils.option_spec import spec_volume_ml
 from utils.volume import parse_box_cm, parse_box_per, parse_volume_ml, scale_pack
@@ -294,8 +295,8 @@ class ShippingService:
 
     @staticmethod
     async def list(page: int, size: int) -> dict:
-        """제품별 기준 조사(최신) 옵션의 배송비."""
-        qs = alive_products()
+        """제품별 기준 조사(최신) 옵션의 배송비 — 집운(중국) 운임 전제라 구매 국가 CN 만 (US · JP 는 다른 배송 계산, 2026-12-13)."""
+        qs = alive_products().filter(source_country=DEFAULT_SOURCE_COUNTRY)
         total = await qs.count()
         products = await qs.order_by("-created_at", "-id").offset((page - 1) * size).limit(size)
 
