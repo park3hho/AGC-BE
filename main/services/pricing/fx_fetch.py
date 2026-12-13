@@ -15,9 +15,15 @@ from decimal import Decimal
 from core.pricing_config import (
     FX_FETCH_TIMEOUT_SEC,
     FX_HANA_URL,
+    FX_JPY100_SANE,
+    FX_JPY_HANA_URL,
+    FX_JPY_OPEN_ER_URL,
     FX_OPEN_ER_URL,
     FX_SANE_MAX,
     FX_SANE_MIN,
+    FX_USD_HANA_URL,
+    FX_USD_OPEN_ER_URL,
+    FX_USD_SANE,
     FxSource,
 )
 
@@ -72,3 +78,46 @@ async def fetch_cny_krw() -> dict:
             logger.warning(f"환율 받기 실패 ({source.value}): {type(e).__name__}: {e}")
             errors.append(source.value)
     raise FxFetchError(f"모든 환율 출처 실패: {', '.join(errors)}")
+
+
+# ── 달러 · 엔화 (2026-12-13) — 위안과 같은 출처 · 같은 순서(하나은행 → open.er-api) ──
+def _hana_url(url: str) -> tuple[Decimal, str | None]:
+    data = _get_json(url)
+    if not data.get("isSuccess"):
+        raise ValueError(f"응답 실패: {data.get('message')}")
+    result = data["result"]
+    return Decimal(str(result["closePrice"]).replace(",", "")), result.get("localTradedAt")
+
+
+def _open_er_url(url: str, times: int = 1) -> tuple[Decimal, str | None]:
+    data = _get_json(url)
+    if data.get("result") != "success":
+        raise ValueError(f"응답 실패: {data.get('error-type')}")
+    return Decimal(str(data["rates"]["KRW"])) * times, data.get("time_last_update_utc")
+
+
+async def _fetch_other(hana_url: str, er_url: str, er_times: int, sane: tuple, key: str) -> dict:
+    errors = []
+    for source, fn in (
+        (FxSource.HANA, lambda: _hana_url(hana_url)),
+        (FxSource.OPEN_ER, lambda: _open_er_url(er_url, er_times)),
+    ):
+        try:
+            rate, observed_at = await asyncio.to_thread(fn)
+            if not (sane[0] <= rate <= sane[1]):
+                raise ValueError(f"값이 이상함: {rate}")
+            return {key: rate.quantize(Decimal("0.0001")), "source": source.value, "observed_at": observed_at}
+        except Exception as e:
+            logger.warning(f"{key} 받기 실패 ({source.value}): {type(e).__name__}: {e}")
+            errors.append(source.value)
+    raise FxFetchError(f"모든 환율 출처 실패 ({key}): {', '.join(errors)}")
+
+
+async def fetch_usd_krw() -> dict:
+    """1달러당 원 → {"usd_krw": Decimal, "source": "hana", "observed_at": ...}"""
+    return await _fetch_other(FX_USD_HANA_URL, FX_USD_OPEN_ER_URL, 1, FX_USD_SANE, "usd_krw")
+
+
+async def fetch_jpy100_krw() -> dict:
+    """100엔당 원 (하나은행 고시 표기 그대로) — open.er-api 는 1엔당 값이라 ×100 해서 맞춘다."""
+    return await _fetch_other(FX_JPY_HANA_URL, FX_JPY_OPEN_ER_URL, 100, FX_JPY100_SANE, "jpy100_krw")

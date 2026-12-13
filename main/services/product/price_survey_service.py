@@ -61,6 +61,8 @@ def _with_option_stats(qs):
         option_count=Count("observations"),
         min_price=Min("observations__price_cny"),
         max_price=Max("observations__price_cny"),
+        min_price_usd=Min("observations__price_usd"),
+        max_price_usd=Max("observations__price_usd"),
     ).prefetch_related("product")
 
 

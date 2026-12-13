@@ -10,6 +10,7 @@ from core.pricing_config import (
     DEFAULT_FEE_RATES,
     DEFAULT_FX_MARKUP_PCT,
     DEFAULT_SHIPPING_FEE,
+    MARKET_PLATFORMS,
     Platform,
 )
 from models.product.price_survey import PriceSurvey, ProductOption
@@ -176,6 +177,8 @@ class PricingService:
     @staticmethod
     async def save(product_id: int, platform: Platform, body: PricingSave) -> dict:
         p = await _get_product(product_id)
+        if p.source_country == "US" and platform in MARKET_PLATFORMS:   # 쿠팡 · 네이버는 위안 기준 계산이라 미국 상품은 아직 미지원 (2026-12-13)
+            raise HTTPException(status_code=400, detail="미국 상품은 쿠팡·네이버 가격 책정을 아직 지원하지 않습니다. 자사몰 판매가 화면에서 확인해 주세요.")
         survey = await alive_surveys().get_or_none(id=body.survey_id, product_id=p.id)
         if not survey:
             raise HTTPException(status_code=400, detail="이 제품의 가격 조사가 아닙니다.")

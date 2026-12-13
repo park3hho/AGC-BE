@@ -36,14 +36,17 @@ async def _list_extras(product_ids: list[int]) -> dict[int, dict]:
         latest.setdefault(s["product_id"], s)
 
     prices: dict[int, list] = {}
+    usd: dict[int, list] = {}
     unknown: dict[int, int] = {}      # 최근 조사에서 용량을 못 읽어 배송비를 모르는 옵션 수 (2026-10-30)
     from services.pricing.shipping_service import option_shipping   # 순환 import 방지
     cats = {r["id"]: r["category"] for r in await Product.filter(id__in=product_ids).values("id", "category")}
     sid_pid = {s["id"]: pid for pid, s in latest.items()}
     for o in await PriceSurveyPrice.filter(
         survey_id__in=[s["id"] for s in latest.values()], option__deleted_at=None
-    ).values("survey_id", "price_cny", option1="option__option1", option2="option__option2"):
+    ).values("survey_id", "price_cny", "price_usd", option1="option__option1", option2="option__option2"):
         prices.setdefault(o["survey_id"], []).append(o["price_cny"])
+        if o["price_usd"] is not None:
+            usd.setdefault(o["survey_id"], []).append(o["price_usd"])
         cat = cats.get(sid_pid.get(o["survey_id"])) or "beverage"
         if option_shipping(o["option1"], o["option2"], cat)["shipping_cny"] is None:
             unknown[o["survey_id"]] = unknown.get(o["survey_id"], 0) + 1
@@ -56,6 +59,7 @@ async def _list_extras(product_ids: list[int]) -> dict[int, dict]:
             "survey_date": s["survey_date"].isoformat(),
             "option_count": len(ps),
             "min_price_cny": money_cny(min(ps)) if ps else None,
+            "min_price_usd": money_cny(min(usd[s["id"]])) if usd.get(s["id"]) else None,   # 미국 상품 (2026-12-13)
         }
         extras[pid]["shipping_unknown"] = unknown.get(s["id"], 0)   # 0 보다 크면 가격 책정 '배송비 모름' (완료로 안 침)
 

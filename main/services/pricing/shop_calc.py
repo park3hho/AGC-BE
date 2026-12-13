@@ -6,14 +6,20 @@
   → 여기에 카드 결제 환차 보정 × CARD_FX_BUFFER(1.015, core/pricing_config.py) 를 얹고 다시 100원 올림 (2026-12-11 사용자 지시).
 - 운임은 여기서 안 셈 (주문 확정 때 장바구니 전체로 jiyun_estimate.estimate). 대신 옵션 1개 상자의 무게 · 크기 · 부피무게만 —
   실측(option_measure, 합포장 제외 · units 1) 우선, 없으면 jiyun_estimate.estimate_option 예측.
-- 원가는 지금 price_cny (마지막 매입가 연동은 나중)."""
+- 원가는 지금 price_cny (마지막 매입가 연동은 나중).
+
+미국(아마존) 상품 (2026-12-13 사용자): 제품 구매 국가 source_country = 'US' 이고 옵션에 price_usd 가 있으면
+  원가 = (price_usd + ship_usd) × 달러 환율 × CARD_FX_BUFFER (관부가세 0 · 집운 운임 계산 안 함 — 아마존 한국행 배송비가 원가에 들어 있다).
+  판매가는 위와 같은 규칙: 상품가 = max(원가 × 1.1, 원가 + 2,000원) ÷ (1 − 0.0352), 100원 올림. 카드 환차 보정은 원가에 한 번만 (판매가에 또 곱하지 않는다).
+  자사몰 배송비: 집운 운임은 0 (freight = 0, 정가 = 상품가, 할인점수 없음) — 장바구니 운임(POST /shop-pricing/freight)도 이 옵션은 0 으로 센다.
+  SHOP 의 일반 배송비(3,000원 · 3만 원 이상 무료)는 SHOP-BE 규칙이라 여기서 안 건드린다."""
 
 import math
 from decimal import Decimal
 
 from tortoise import Tortoise
 
-from core.pricing_config import apply_card_fx_buffer
+from core.pricing_config import CARD_FX_BUFFER, apply_card_fx_buffer
 from services.order.measure_service import measure_averages
 from services.pricing import jiyun_estimate
 from services.pricing.exchange_rate_service import ExchangeRateService
@@ -54,6 +60,23 @@ def list_price(ctx, option_id: int, price: int, fx) -> int:
 MIN_PROFIT = Decimal("2000")      # 결제수수료 뺀 순이익 하한 (2026-12-07 사용자: "자사몰은 다 올리면 됨" → 원가 10%가 2,000원보다 작으면 2,000원 이상)
 
 
+def is_us_option(source_country, price_usd) -> bool:
+    """미국 상품 옵션 = 구매 국가 US + 달러 상품가가 있음. 이때만 달러 원가로 계산한다 (그 밖은 위안 그대로)."""
+    return source_country == "US" and price_usd is not None and Decimal(str(price_usd)) > 0
+
+
+def usd_cost_krw(price_usd, ship_usd, usd_fx: Decimal) -> Decimal:
+    """미국 상품 원가(원) = (상품가 $ + 한국행 배송비 $) × 달러 환율 × 카드 환차 보정 (관부가세 0, 소수 그대로)."""
+    return (Decimal(str(price_usd)) + Decimal(str(ship_usd or 0))) * usd_fx * CARD_FX_BUFFER
+
+
+def shop_price_us(cost_krw: Decimal) -> int:
+    """미국 상품 자사몰 상품가 — 원가 10% 와 순이익 2,000원 중 큰 쪽이 수수료 뒤에도 남는 값, 100원 올림.
+    카드 환차 보정은 원가(usd_cost_krw)에 이미 곱했으므로 여기서 또 곱하지 않는다."""
+    target = max(cost_krw * MARKUP, cost_krw + MIN_PROFIT)
+    return int(math.ceil(target / (1 - PAY_FEE) / ROUND_TO) * ROUND_TO)
+
+
 def shop_price(cost_krw: Decimal) -> int:
     """원가 10% 와 순이익 2,000원 중 큰 쪽이 수수료(3.52%) 뒤에도 남는 값, 100원 올림, 거기에 카드 환차 보정 ×1.015 후 다시 100원 올림 (2026-12-11).
     보정은 100원 올림한 값에 곱한다 → 12-11 일괄 인상(현재 자사몰가 × 1.015, 100원 올림)과 같은 결과."""
@@ -64,13 +87,17 @@ def shop_price(cost_krw: Decimal) -> int:
 
 async def calc() -> dict:
     fx = await ExchangeRateService.current_rate()
+    usd_fx = await ExchangeRateService.current_usd()
     conn = Tortoise.get_connection("default")
     rows = await conn.execute_query_dict(
         """select p.id product_id, p.code, coalesce(p.title_ko, p.title_cn) title, p.photo_url, p.category,
+                  p.source_country, o.price_usd, o.ship_usd,
                   o.id option_id, o.option1, o.option2, o.price_cny, o.sort,
                   exists (select 1 from market_listing ml where ml.product_id = p.id and ml.deleted_at is null) on_sale
            from product p join product_option o on o.product_id = p.id and o.deleted_at is null
-           where p.deleted_at is null and o.price_cny is not null and o.price_cny > 0
+           where p.deleted_at is null
+             and ((o.price_cny is not null and o.price_cny > 0)
+                  or (p.source_country = 'US' and o.price_usd is not null and o.price_usd > 0))
            order by p.id desc, o.sort, o.id""")
     ids = [r["option_id"] for r in rows]
     meas = await measure_averages(ids)
@@ -85,12 +112,21 @@ async def calc() -> dict:
     ctx = await jiyun_estimate.load_context()
     items = []
     for r in rows:
-        cny = Decimal(str(r["price_cny"]))
-        cost = (cny * fx).quantize(Decimal("1"))
-        price = shop_price(cny * fx)
+        us = is_us_option(r["source_country"], r["price_usd"])
+        cny = Decimal(str(r["price_cny"] or 0))
+        if us:   # 미국 상품 — 달러 원가, 집운 계산 없음 (모듈 설명)
+            cost_exact = usd_cost_krw(r["price_usd"], r["ship_usd"], usd_fx)
+            cost = cost_exact.quantize(Decimal("1"))
+            price = shop_price_us(cost_exact)
+        else:
+            cost = (cny * fx).quantize(Decimal("1"))
+            price = shop_price(cny * fx)
         fee = (Decimal(price) * PAY_FEE).quantize(Decimal("1"))
         m = meas.get((r["option_id"], 1))
-        if m:
+        if us:
+            size = {"source": "none", "count": 0, "weight_g": None, "dims_cm": None, "dim_g": None,
+                    "note": "미국 상품 · 집운 계산 안 함 (한국행 배송비가 원가에 포함)"}
+        elif m:
             dims = [m["length_cm"], m["width_cm"], m["height_cm"]] if m["length_cm"] else None
             dim_g = round(dims[0] * dims[1] * dims[2] * 1000 / DIVISOR) if dims else None
             size = {"source": "measured", "count": m["count"], "weight_g": round(m["weight_kg"] * 1000),
@@ -106,18 +142,23 @@ async def calc() -> dict:
             "option": " / ".join(x for x in (r["option1"], r["option2"]) if x),
             "cost_cny": f"{cny:.2f}", "cost_krw": int(cost), "price": price, "pay_fee": int(fee),
             "profit": int(price - fee - cost), **{"size": size},
+            # 구매 통화 — CNY(위안, 기본) · USD(미국 상품, 달러 원가 칸 포함) (2026-12-13)
+            "currency": "USD" if us else "CNY",
+            "price_usd": f"{Decimal(str(r['price_usd'])):.2f}" if us else None,
+            "ship_usd": f"{Decimal(str(r['ship_usd'] or 0)):.2f}" if us else None,
             "cost_issue": issues.get(r["option_id"]),
-            # 정가(무료배송가) · 1개 운임 — 저장된 값(매일 환율 뒤 apply) (2026-12-01)
-            "freight": (saved.get(r["option_id"]) or {}).get("freight"),
-            "list_price": (saved.get(r["option_id"]) or {}).get("list_price"),
-            "discount_score": float((saved.get(r["option_id"]) or {}).get("discount_score") or 0) or None,
+            # 정가(무료배송가) · 1개 운임 — 저장된 값(매일 환율 뒤 apply) (2026-12-01). 미국 상품은 운임 0 · 정가 = 상품가
+            "freight": 0 if us else (saved.get(r["option_id"]) or {}).get("freight"),
+            "list_price": price if us else (saved.get(r["option_id"]) or {}).get("list_price"),
+            "discount_score": None if us else float((saved.get(r["option_id"]) or {}).get("discount_score") or 0) or None,
             "last_buy": ({"old_cny": f"{last[r['option_id']]['old_cny']:.2f}" if last[r['option_id']]['old_cny'] is not None else None,
                           "new_cny": f"{last[r['option_id']]['new_cny']:.2f}",
                           "at": last[r['option_id']]['created_at'].isoformat(),
                           "cheaper": not last[r['option_id']]['applied']} if r["option_id"] in last else None),
         })
-    return {"fx": f"{fx:.2f}", "rule": {"markup": "1.1", "pay_fee_pct": "3.52", "round_to": ROUND_TO,
-                                        "divisor": DIVISOR}, "items": items, "total": len(items)}
+    return {"fx": f"{fx:.2f}", "usd_fx": f"{usd_fx:.2f}",
+            "rule": {"markup": "1.1", "pay_fee_pct": "3.52", "round_to": ROUND_TO, "divisor": DIVISOR,
+                     "card_fx_buffer": str(CARD_FX_BUFFER)}, "items": items, "total": len(items)}
 
 
 async def apply() -> dict:
@@ -126,6 +167,7 @@ async def apply() -> dict:
     매일 환율 받은 뒤 다시 돈다 (exchange_rate_service.fx_auto_loop). 바뀐 개수 · 빠진 개수를 돌려준다."""
     from models.product.pricing import ShopSalePrice
     fx = await ExchangeRateService.current_rate()
+    usd_fx = await ExchangeRateService.current_usd()
     conn = Tortoise.get_connection("default")
     rows = await conn.execute_query_dict(
         """select distinct o.id option_id, o.product_id, o.price_cny
@@ -134,9 +176,35 @@ async def apply() -> dict:
            join public.product_option o on o.id = x.option_id and o.deleted_at is null
            join public.product p on p.id = o.product_id and p.deleted_at is null
            where pp.platform in ('shop', 'naver') and o.price_cny is not null and o.price_cny > 0""")
+    # 미국(아마존) 상품 (2026-12-13) — 위안 가격 책정(product_pricing)을 거치지 않고 달러 원가가 있는 옵션을 바로 채운다
+    us_rows = await conn.execute_query_dict(
+        """select o.id option_id, o.product_id, o.price_usd, o.ship_usd
+           from public.product_option o join public.product p on p.id = o.product_id and p.deleted_at is null
+           where o.deleted_at is null and p.source_country = 'US' and o.price_usd is not null and o.price_usd > 0""")
+    us_ids = {r["option_id"] for r in us_rows}
+    rows = [r for r in rows if r["option_id"] not in us_ids]
     old = {r.option_id: r for r in await ShopSalePrice.all()}
     ctx = await jiyun_estimate.load_context()
     keep, changed, added = set(), 0, 0
+    for r in us_rows:
+        cost_exact = usd_cost_krw(r["price_usd"], r["ship_usd"], usd_fx)
+        price = shop_price_us(cost_exact)
+        cost_usd = Decimal(str(r["price_usd"])) + Decimal(str(r["ship_usd"] or 0))
+        keep.add(r["option_id"])
+        cur = old.get(r["option_id"])
+        vals = dict(product_id=r["product_id"], price=price, cost_cny=Decimal("0"), fx=usd_fx, score=None,
+                    list_price=price, freight=0, discount_score=None, cost_usd=cost_usd)
+        if cur is None:
+            await ShopSalePrice.create(option_id=r["option_id"], **vals)
+            added += 1
+        elif any(getattr(cur, k) != v for k, v in vals.items() if k != "fx"):
+            for k, v in vals.items():
+                setattr(cur, k, v)
+            await cur.save()
+            changed += 1
+        elif cur.fx != usd_fx.quantize(Decimal("0.01")):
+            cur.fx = usd_fx
+            await cur.save()
     for r in rows:
         cny = Decimal(str(r["price_cny"]))
         price = shop_price(cny * fx)
@@ -158,4 +226,5 @@ async def apply() -> dict:
     gone = [i for i in old if i not in keep]
     if gone:
         await ShopSalePrice.filter(option_id__in=gone).delete()
-    return {"fx": f"{fx:.2f}", "total": len(keep), "added": added, "changed": changed, "removed": len(gone)}
+    return {"fx": f"{fx:.2f}", "usd_fx": f"{usd_fx:.2f}", "us_options": len(us_rows),
+            "total": len(keep), "added": added, "changed": changed, "removed": len(gone)}

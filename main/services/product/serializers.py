@@ -75,6 +75,8 @@ def survey_summary_dict(s) -> dict:
         "option_count": s.option_count,
         "min_price_cny": money_cny(s.min_price),
         "max_price_cny": money_cny(s.max_price),
+        "min_price_usd": money_cny(getattr(s, "min_price_usd", None)),   # 미국 상품 (2026-12-13) — 달러도 소수 둘째 자리 문자열
+        "max_price_usd": money_cny(getattr(s, "max_price_usd", None)),
     }
 
 
@@ -86,6 +88,8 @@ def survey_detail_dict(s, options) -> dict:
             {
                 "id": o.id, "option1": o.option1, "option2": o.option2,
                 "price_cny": money_cny(o.price_cny), "photo_url": o.photo_url, "barcode": o.barcode,
+                "price_usd": money_cny(getattr(o, "price_usd", None)),   # 미국 상품 달러 상품가 · 한국행 배송비 (2026-12-13)
+                "ship_usd": money_cny(getattr(o, "ship_usd", None)),
                 **option_spec_dict(o),
             }
             for o in options

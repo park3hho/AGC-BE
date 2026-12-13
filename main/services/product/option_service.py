@@ -14,7 +14,10 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
+from fastapi import HTTPException
+
 from models.product.price_survey import PriceSurveyPrice, ProductOption
+from models.product.product import Product
 from utils.option_spec import spec_fields
 
 
@@ -30,7 +33,7 @@ def alive_options(product_id: int):
     return ProductOption.filter(product_id=product_id, deleted_at=None).order_by("sort", "id")
 
 
-async def match_options(product_id: int, items: list, conn, rename: bool = False) -> list[tuple[ProductOption, Decimal]]:
+async def match_options(product_id: int, items: list, conn, rename: bool = False) -> list[tuple]:
     """조사에 들어온 옵션들(PriceSurveyOptionIn)을 제품 옵션에 맞춘다 → [(제품 옵션, 이번 조사 가격)].
     같은 키의 옵션이 있으면 그 줄을 제자리에서 고친다 (보낸 사진/바코드, 지웠던 것은 살린다).
     이름 표기(공백·대소문자 차이)는 rename=True(조사 옵션 목록 수정)일 때만 보낸 대로 바꾼다 —
@@ -45,13 +48,23 @@ async def match_options(product_id: int, items: list, conn, rename: bool = False
             by_key[k] = o
     next_sort = max((o.sort for o in existing), default=0)
     out = []
+    # 구매 국가가 US 인 제품은 달러 가격이 필수 (위안은 0 으로 둔다), 그 밖은 위안 가격이 필수 (2026-12-13)
+    is_us = (await Product.filter(id=product_id).using_db(conn).values_list("source_country", flat=True))[0] == "US"
     for it in items:
         d = it.model_dump()
         price = d.pop("price_cny")
+        usd, ship = d.pop("price_usd"), d.pop("ship_usd")
+        if is_us:
+            if usd is None:
+                raise HTTPException(status_code=400, detail="미국 상품은 옵션마다 달러 가격(price_usd)이 필요합니다.")
+            price = Decimal("0")
+        elif price is None:
+            raise HTTPException(status_code=400, detail="옵션마다 위안 가격(price_cny)이 필요합니다.")
         o = by_key.get(norm_key(d["option1"], d.get("option2")))
         if o is None:
             next_sort += 1
-            o = await ProductOption.create(product_id=product_id, price_cny=price, sort=next_sort, using_db=conn,
+            o = await ProductOption.create(product_id=product_id, price_cny=price, price_usd=usd, ship_usd=ship,
+                                           sort=next_sort, using_db=conn,
                                            option1=d["option1"], option2=d.get("option2"),
                                            photo_url=d.get("photo_url"), barcode=d.get("barcode"),
                                            **spec_fields(d.get("option2")))   # 규격 구조 칸 자동 해석 (2026-11-22)
@@ -75,37 +88,44 @@ async def match_options(product_id: int, items: list, conn, rename: bool = False
                 changed.append("deleted_at")
             if changed:
                 await o.save(using_db=conn, update_fields=[*changed, "updated_at"])
-        out.append((o, price))
+        out.append((o, price, usd, ship))
     return out
 
 
-async def record_prices(survey_id: int, pairs: list[tuple[ProductOption, Decimal]], conn) -> None:
+async def record_prices(survey_id: int, pairs: list[tuple], conn) -> None:
     """이 조사의 관찰 가격을 넣거나 고친다 (같은 조사 · 같은 옵션은 1줄)."""
     have = {r.option_id: r for r in await PriceSurveyPrice.filter(survey_id=survey_id).using_db(conn)}
-    for o, price in pairs:
+
+    def same(a, b):
+        return (a is None and b is None) or (a is not None and b is not None and Decimal(str(a)) == Decimal(str(b)))
+
+    for o, price, usd, ship in pairs:
         r = have.get(o.id)
         if r is None:
-            await PriceSurveyPrice.create(survey_id=survey_id, option_id=o.id, price_cny=price, using_db=conn)
-        elif Decimal(str(r.price_cny)) != Decimal(str(price)):
-            r.price_cny = price
-            await r.save(using_db=conn, update_fields=["price_cny", "updated_at"])
+            await PriceSurveyPrice.create(survey_id=survey_id, option_id=o.id, price_cny=price,
+                                          price_usd=usd, ship_usd=ship, using_db=conn)
+        elif not (same(r.price_cny, price) and same(r.price_usd, usd) and same(r.ship_usd, ship)):
+            r.price_cny, r.price_usd, r.ship_usd = price, usd, ship
+            await r.save(using_db=conn, update_fields=["price_cny", "price_usd", "ship_usd", "updated_at"])
 
 
 async def refresh_current_prices(product_id: int, conn, reason: str = "가격조사 반영") -> None:
-    """product_option.price_cny = 살아 있는 조사 중 최근 조사(조사일 → id 큰 순)에서 본 값. 본 적 없으면 그대로.
+    """product_option.price_cny (+ price_usd · ship_usd, 2026-12-13) = 살아 있는 조사 중 최근 조사(조사일 → id 큰 순)에서 본 값. 본 적 없으면 그대로.
     바뀐 옵션은 매입가 이력(option_cost_log, source=manual, 이전 → 새)에 남긴다 (2026-11-27)."""
     q = "select id, price_cny from product_option where product_id = $1"
     before = {r["id"]: r["price_cny"] for r in await conn.execute_query_dict(q, [product_id])}
     await conn.execute_query(
         """
-        update product_option o set price_cny = x.price_cny, updated_at = now()
+        update product_option o set price_cny = x.price_cny, price_usd = x.price_usd, ship_usd = x.ship_usd, updated_at = now()
         from (
-          select distinct on (p.option_id) p.option_id, p.price_cny
+          select distinct on (p.option_id) p.option_id, p.price_cny, p.price_usd, p.ship_usd
           from price_survey_price p join price_survey s on s.id = p.survey_id
           where s.product_id = $1 and s.deleted_at is null
           order by p.option_id, s.survey_date desc, s.id desc
         ) x
-        where o.id = x.option_id and o.product_id = $1 and o.price_cny is distinct from x.price_cny
+        where o.id = x.option_id and o.product_id = $1
+          and (o.price_cny is distinct from x.price_cny or o.price_usd is distinct from x.price_usd
+               or o.ship_usd is distinct from x.ship_usd)
         """,
         [product_id],
     )
@@ -155,6 +175,7 @@ async def survey_options(survey_id: int) -> list[SimpleNamespace]:
     rows.sort(key=lambda r: (r.option.sort, r.option.id))
     return [
         SimpleNamespace(id=r.option.id, option1=r.option.option1, option2=r.option.option2, price_cny=r.price_cny,
+                        price_usd=r.price_usd, ship_usd=r.ship_usd,
                         photo_url=r.option.photo_url, barcode=r.option.barcode,
                         **{k: getattr(r.option, k) for k in SPEC_ATTRS})
         for r in rows

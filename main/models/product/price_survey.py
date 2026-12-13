@@ -37,6 +37,9 @@ class ProductOption(BaseModel):
     # 현재 원가 (위안) = 이 옵션을 조사한 살아 있는 조사 중 최근 조사의 값. 조사별 값은 price_survey_price 가 정본이고,
     # 이 칸은 조사 저장 때 services/product/option_service.refresh_current_prices 만 고친다 (직접 쓰지 않는다)
     price_cny = fields.DecimalField(max_digits=12, decimal_places=2)
+    # 달러 기준 원가 (2026-12-13, 미국 상품) — price_cny 처럼 최근 조사 값을 refresh_current_prices 가 맞춘다. 미국 상품은 price_cny = 0
+    price_usd = fields.DecimalField(max_digits=12, decimal_places=2, null=True)   # 상품가 ($)
+    ship_usd = fields.DecimalField(max_digits=12, decimal_places=2, null=True)    # 아마존이 보여 주는 한국행 배송비 ($, 상품 1개 기준)
     photo_url = fields.CharField(max_length=1000, null=True)      # 옵션별 사진 (예: 맛별 사진)
     barcode = fields.CharField(max_length=20, null=True)          # 바코드 (GTIN, 숫자 8~14자리) — 쿠팡 공식 브랜드 등록에 필요
     sort = fields.SmallIntField(default=0)                         # 보이는 순서 (같으면 id 순)
@@ -63,7 +66,9 @@ class PriceSurveyPrice(BaseModel):
 
     survey = fields.ForeignKeyField("models.PriceSurvey", related_name="observations", on_delete=fields.CASCADE)
     option = fields.ForeignKeyField("models.ProductOption", related_name="observations", on_delete=fields.CASCADE)
-    price_cny = fields.DecimalField(max_digits=12, decimal_places=2)  # 그 조사에서 본 가격 (위안)
+    price_cny = fields.DecimalField(max_digits=12, decimal_places=2)  # 그 조사에서 본 가격 (위안) — 미국 상품은 0
+    price_usd = fields.DecimalField(max_digits=12, decimal_places=2, null=True)  # 그 조사에서 본 상품가 ($, 미국 상품)
+    ship_usd = fields.DecimalField(max_digits=12, decimal_places=2, null=True)   # 그 조사에서 본 한국행 배송비 ($, 1개 기준)
 
     class Meta:
         table = "price_survey_price"

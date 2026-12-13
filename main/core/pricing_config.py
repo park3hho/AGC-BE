@@ -52,6 +52,19 @@ FX_SANE_MIN = 100               # 이 범위를 벗어난 값은 잘못 받은 �
 FX_SANE_MAX = 400
 
 
+# 달러 · 엔화 환율 (2026-12-13) — 위안과 같은 하나은행 고시(네이버 금융) 방식으로 매일 같은 시각에 함께 받는다 (못 받으면 open.er-api).
+#   exchange_rate 의 같은 날 행에 usd_krw(1달러당 원) · jpy100_krw(100엔당 원 — 하나은행 고시 표기 그대로, 1엔 기준 아님)로 쌓는다.
+#   USD 는 미국(아마존) 상품 자사몰 원가 계산에 쓴다 (shop_calc). JPY 는 수집 · 저장 · 조회까지만 (가격 계산 연결은 아직 안 함).
+#   DEFAULT_USD_FX_RATE 는 한 번도 못 받았을 때만 쓰는 임시 대체값 (2026-12-13 사용자 지정 1,325.5).
+DEFAULT_USD_FX_RATE = Decimal("1325.5")
+FX_USD_HANA_URL = "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW"
+FX_JPY_HANA_URL = "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_JPYKRW"
+FX_USD_OPEN_ER_URL = "https://open.er-api.com/v6/latest/USD"
+FX_JPY_OPEN_ER_URL = "https://open.er-api.com/v6/latest/JPY"
+FX_USD_SANE = (Decimal("800"), Decimal("2500"))       # 1달러당 원 — 벗어나면 잘못 받은 값
+FX_JPY100_SANE = (Decimal("400"), Decimal("1500"))    # 100엔당 원
+
+
 # 환율 설정 화면에 보여줄 최근 기록 수
 FX_HISTORY_SIZE = 30
 

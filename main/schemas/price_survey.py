@@ -10,9 +10,19 @@ from schemas.common import check_photo_url, check_url, clean_str
 class PriceSurveyOptionIn(BaseModel):
     option1: str = Field(max_length=200)
     option2: Optional[str] = Field(default=None, max_length=200)
-    price_cny: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    # 위안 가격 — 구매 국가가 CN 등인 제품은 필수, 미국(US) 제품은 안 보내도 된다 (서비스가 제품 구매 국가로 확인, 2026-12-13)
+    price_cny: Optional[Decimal] = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    # 달러 기준 원가 (2026-12-13, 미국 아마존 상품) — 상품가 · 아마존이 보여 주는 한국행 배송비 (상품 1개 기준). 없어도 됨
+    price_usd: Optional[Decimal] = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    ship_usd: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     photo_url: Optional[str] = Field(default=None, max_length=1000)     # 옵션별 사진 (예: 맛별 사진)
     barcode: Optional[str] = Field(default=None, max_length=20)          # 바코드 (GTIN 숫자 8~14자리), 모르면 비움
+
+    @model_validator(mode="after")
+    def validate_price(self):
+        if self.price_cny is None and self.price_usd is None:
+            raise ValueError("가격(위안 또는 달러)을 입력해주세요.")
+        return self
 
     @field_validator("option1")
     @classmethod

@@ -59,14 +59,20 @@ async def freight(body: FreightBody, auth=Depends(require_feature(Feature.RESEAR
     응답에는 고객에게 보여 줄 값만 (상자별 무게 · 운임 원화, 총 무게). 원가 · 요율 구조는 내보내지 않는다."""
     try:
         ctx = await je.load_context()
-        p = je.pack(ctx, [(x.option_id, x.units) for x in body.items])
+        # 미국(아마존) 상품 옵션은 운임 0 — 한국행 배송비가 원가에 들어 있다 (2026-12-13). 위안 기준 무게로 계산하지 않고 건너뛴다
+        from tortoise import Tortoise
+        us_ids = {row["id"] for row in await Tortoise.get_connection("default").execute_query_dict(
+            """select o.id from product_option o join product p on p.id = o.product_id
+               where o.id = any($1::int[]) and p.source_country = 'US'""", [[x.option_id for x in body.items]])}
+        cn_items = [x for x in body.items if x.option_id not in us_ids]
+        p = je.pack(ctx, [(x.option_id, x.units) for x in cn_items])
         fx = float(await ExchangeRateService.current_rate())
         boxes = [{"weight_g": b["weight_g"], "billable_kg": b["billable_kg"], "fee_krw": round(b["fee_cny"] * fx)}
                  for b in p["boxes"]]
         return success(fee_krw=sum(b["fee_krw"] for b in boxes), weight_g=p["weight_g"], boxes=boxes,
                        parts=p["parts"], units=sum(x.units for x in body.items),
                        # 사용자 11-27 "나누기 10" — 100g 단위 점수 ÷ 10, 소수 한 자리
-                       score=round(sum(burden_score(ctx, x.option_id) * x.units for x in body.items) / 10, 1),
+                       score=round(sum(burden_score(ctx, x.option_id) * x.units for x in cn_items) / 10, 1),
                        curve=score_curve(fx))
     except HTTPException:
         raise

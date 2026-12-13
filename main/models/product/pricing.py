@@ -60,6 +60,11 @@ class ExchangeRate(BaseModel):
     date = fields.DateField(unique=True)
     cny_krw = fields.DecimalField(max_digits=12, decimal_places=4)
     source = fields.CharField(max_length=50)                                    # 받은 API 이름
+    # 달러 · 엔화 (2026-12-13) — 같은 날 행에 함께. 못 받은 날은 비어 있고, 계산은 값이 있는 가장 최근 행을 쓴다
+    usd_krw = fields.DecimalField(max_digits=12, decimal_places=4, null=True)   # 1달러당 원
+    usd_source = fields.CharField(max_length=50, null=True)
+    jpy100_krw = fields.DecimalField(max_digits=12, decimal_places=4, null=True)  # 100엔당 원 (1엔 기준 아님)
+    jpy_source = fields.CharField(max_length=50, null=True)
 
     class Meta:
         table = "exchange_rate"
@@ -111,6 +116,8 @@ class ShopSalePrice(Model):
     # 다건구매 할인점수 0~10 (2026-12-01 사용자) — 다른 상품과 함께 담을 때 이 상품 1개에서 빠지는 금액 ÷ 정가 × 10.
     #   빠지는 금액 = 1개 운임 − 함께 보낼 때 늘어나는 운임(점당 ¥4 × 환율 × 운임부담점수). 가벼울수록 높고 액체는 낮다
     discount_score = fields.DecimalField(max_digits=4, decimal_places=1, null=True)
+    # 미국(아마존) 상품 (2026-12-13) — 원가 달러(상품가 + 배송비). 이 줄은 cost_cny = 0, fx = 달러 환율, freight = 0, list_price = price
+    cost_usd = fields.DecimalField(max_digits=12, decimal_places=2, null=True)
     updated_at = fields.DatetimeField(auto_now=True)
 
     class Meta:
