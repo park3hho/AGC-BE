@@ -204,6 +204,7 @@ def option_dict(o: ProductOption, category: str = "beverage", measured: Optional
     return apply_measured({
         "id": o.id, "option1": o.option1, "option2": o.option2,
         "price_cny": money_cny(o.price_cny), "photo_url": o.photo_url,
+        "price_usd": money_cny(getattr(o, "price_usd", None)),   # 미국 상품 달러 상품가 — 표시용만, 계산 미사용 (2026-12-13 Developer 2)
         **option_shipping(o.option1, o.option2, category, spec=o),
     }, measured)
 
