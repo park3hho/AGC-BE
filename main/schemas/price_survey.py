@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 from schemas.common import check_photo_url, check_url, clean_str
 
@@ -53,7 +53,8 @@ class PriceSurveyCreate(BaseModel):
     # code 는 BE 가 조사일 기준으로 발급한다 (RS-YYMMDD-XXXX, utils/code_gen.py)
     survey_date: date
     photo_url: Optional[str] = Field(default=None, max_length=1000)
-    taobao_url: str = Field(max_length=1000)
+    # 구매처 링크 — 중립 별칭 purchase_url 도 받는다 (2026-12-13, 컬럼 이름은 taobao_url 그대로)
+    taobao_url: str = Field(max_length=1000, validation_alias=AliasChoices("taobao_url", "purchase_url"))
     coupang_min_price: Optional[int] = Field(default=None, ge=0)
     coupang_url: Optional[str] = Field(default=None, max_length=1000)
     naver_min_price: Optional[int] = Field(default=None, ge=0)
@@ -110,7 +111,7 @@ class PriceSurveyUpdate(BaseModel):
     PATCH /price-surveys/{id}/options/{option_id} (PriceSurveyOptionPatch) 를 쓴다."""
 
     photo_url: Optional[str] = Field(default=None, max_length=1000)
-    taobao_url: Optional[str] = Field(default=None, max_length=1000)
+    taobao_url: Optional[str] = Field(default=None, max_length=1000, validation_alias=AliasChoices("taobao_url", "purchase_url"))
     coupang_min_price: Optional[int] = Field(default=None, ge=0)
     coupang_url: Optional[str] = Field(default=None, max_length=1000)
     naver_min_price: Optional[int] = Field(default=None, ge=0)

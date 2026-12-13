@@ -102,11 +102,14 @@ async def order_sourcing(o: MarketOrder) -> Optional[dict]:
         "market_url": await _market_url(o, product.id),
         "purchase_url": await _purchase_url(o),
         "taobao_url": survey.taobao_url if survey else None,
+        "survey_url": survey.taobao_url if survey else None,       # 중립 별칭 (2026-12-13) — 조사한 구매처 링크, taobao_url 과 같은 값
+        "source_country": product.source_country, "source_platform": product.source_platform,   # 구매 국가 · 플랫폼 (CN·taobao 기본)
         "option_id": opt.id if opt else None,
         "option1": opt.option1 if opt else None, "option2": opt.option2 if opt else None,
         "price_cny": money_cny(opt.price_cny) if opt else None,
         "bundle_qty": bundle if opt else None,
         "taobao_qty": (o.quantity or 1) * bundle if opt else None,   # 타오바오에서 살 개수
+        "buy_qty": (o.quantity or 1) * bundle if opt else None,      # 중립 별칭 — 구매처에서 살 개수 (taobao_qty 와 같음)
         "matched_by": matched_by,                                    # sku · listing · product_code
         "actual": await _actual_purchase(o, (o.quantity or 1) * bundle if opt else None),
     }

@@ -32,6 +32,7 @@ def product_dict(p) -> dict:
         "photo_hover_url": p.photo_hover_url,
         "photos": p.photos or [],
         "title_cn": p.title_cn,
+        "title_origin": p.title_cn,   # 중립 별칭 (2026-12-13) — 원어 제목, title_cn 과 같은 값
         "title_ko": p.title_ko,
         "manufacturer": p.manufacturer,
         "ingredients": p.ingredients,
@@ -59,6 +60,7 @@ def _survey_base(s) -> dict:
         "product": {"id": s.product.id, "code": s.product.code, "title_ko": s.product.title_ko},
         "photo_url": s.photo_url,
         "taobao_url": s.taobao_url,
+        "purchase_url": s.taobao_url,   # 중립 별칭 (2026-12-13) — 구매처 링크, taobao_url 과 같은 값
         "coupang_min_price": s.coupang_min_price,
         "coupang_url": s.coupang_url,
         "naver_min_price": s.naver_min_price,

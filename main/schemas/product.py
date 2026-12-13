@@ -2,7 +2,7 @@ from typing import Optional
 
 PHOTOS_MAX = 10  # 제품 추가 사진(갤러리) 최대 장수
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 from schemas.common import check_photo_url, clean_str
 from core.source_config import (
@@ -14,7 +14,8 @@ from utils.category import DEFAULT_CATEGORY, check_category
 class ProductCreate(BaseModel):
     # code 는 BE 가 발급한다 (PR-YYMMDD-XXXX, utils/code_gen.py)
     photo_url: Optional[str] = Field(default=None, max_length=1000)
-    title_cn: str = Field(max_length=300)
+    # 원어 제목 — 중립 별칭 title_origin 도 받는다 (2026-12-13, 컬럼 이름은 title_cn 그대로)
+    title_cn: str = Field(max_length=300, validation_alias=AliasChoices("title_cn", "title_origin"))
     title_ko: Optional[str] = Field(default=None, max_length=300)
     photo_hover_url: Optional[str] = Field(default=None, max_length=1000)  # 대표이미지(전환용)
     photos: Optional[list[str]] = None  # 추가 사진 (대표 사진 제외), 최대 PHOTOS_MAX
@@ -96,7 +97,7 @@ class ProductUpdate(BaseModel):
     """보낸 필드만 바꾼다 (model_dump(exclude_unset=True)). 코드·추가일은 바꿀 수 없다."""
 
     photo_url: Optional[str] = Field(default=None, max_length=1000)
-    title_cn: Optional[str] = Field(default=None, max_length=300)
+    title_cn: Optional[str] = Field(default=None, max_length=300, validation_alias=AliasChoices("title_cn", "title_origin"))
     title_ko: Optional[str] = Field(default=None, max_length=300)
     photo_hover_url: Optional[str] = Field(default=None, max_length=1000)  # 대표이미지(전환용) · null 이면 비움
     photos: Optional[list[str]] = None  # 보내면 목록 전체 교체 · [] 이면 비움
