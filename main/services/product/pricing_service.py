@@ -157,9 +157,18 @@ class PricingService:
         # 운임은 집운 운임 예측(services/pricing/jiyun_estimate)으로 — 마켓 판매가를 매긴 값과 같게 (2026-11-27)
         from services.pricing import jiyun_estimate as je
         ctx = await je.load_context()
-        opts = [je.apply_to(option_dict(o, p.category, measured.get((o.id, 1))), ctx, o.id, 1) for o in options]
-        bundles = [je.apply_to(b, ctx, b["option_id"], b["bundle_qty"])
-                   for b in await _bundles(p.id, options, p.code, p.category, measured)]
+        if p.source_country == "US":
+            # 미국(아마존) 상품 (2026-12-14 사용자: "미국거도 다 팔거라") — 쿠팡·네이버 가격 책정을 위안 계산 화면 그대로 쓰도록
+            #   원가를 위안 환산값으로 낸다: price_cny = (상품가 $ + 한국행 배송비 $) × 달러 환율 ÷ 위안 환율, 집운 운임 0 (아마존 배송비가 원가에 들어 있음).
+            #   카드 환차 보정(×1.015)은 위안 상품처럼 판매가에서 한 번 (FE salePriceFor*). 묶음 판매는 없음 (아마존 배송비가 1개 기준).
+            usd_fx = await ExchangeRateService.current_usd()
+            cny_fx = Decimal(str(fx["cny_krw"]))
+            opts = [_us_option(option_dict(o, p.category, None), o, usd_fx, cny_fx) for o in options]
+            bundles = []
+        else:
+            opts = [je.apply_to(option_dict(o, p.category, measured.get((o.id, 1))), ctx, o.id, 1) for o in options]
+            bundles = [je.apply_to(b, ctx, b["option_id"], b["bundle_qty"])
+                       for b in await _bundles(p.id, options, p.code, p.category, measured)]
         return {
             "product": product_dict(p),
             "survey": (
@@ -177,8 +186,7 @@ class PricingService:
     @staticmethod
     async def save(product_id: int, platform: Platform, body: PricingSave) -> dict:
         p = await _get_product(product_id)
-        if p.source_country == "US" and platform in MARKET_PLATFORMS:   # 쿠팡 · 네이버는 위안 기준 계산이라 미국 상품은 아직 미지원 (2026-12-13)
-            raise HTTPException(status_code=400, detail="미국 상품은 쿠팡·네이버 가격 책정을 아직 지원하지 않습니다. 자사몰 판매가 화면에서 확인해 주세요.")
+        # 미국 상품도 쿠팡·네이버 가격 책정 가능 (2026-12-14) — 원가는 get() 의 위안 환산값(_us_option)
         survey = await alive_surveys().get_or_none(id=body.survey_id, product_id=p.id)
         if not survey:
             raise HTTPException(status_code=400, detail="이 제품의 가격 조사가 아닙니다.")
@@ -236,6 +244,23 @@ class PricingService:
         current_fx = (await ExchangeRateService.current())["cny_krw"]
         pricings = await _pricings(p.id, base.id if base else None, option_ids, [platform], current_fx)
         return pricings[platform.value]
+
+
+def _us_option(d: dict, o: ProductOption, usd_fx: Decimal, cny_fx: Decimal) -> dict:
+    """미국 상품 옵션 — 달러 원가(상품가 + 한국행 배송비)를 위안으로 환산해 price_cny 에, 운임은 0. 달러 값은 그대로 남긴다."""
+    from services.product.serializers import money_cny
+    usd = Decimal(str(o.price_usd or 0)) + Decimal(str(o.ship_usd or 0))
+    cost_krw = usd * usd_fx
+    return {
+        **d,
+        "currency": "USD",
+        "price_usd": money_cny(o.price_usd), "ship_usd": money_cny(o.ship_usd),
+        "cost_krw": int(cost_krw.quantize(Decimal("1"))),
+        "price_cny": money_cny(cost_krw / cny_fx) if cny_fx and usd > 0 else None,
+        "shipping_cny": money_cny(Decimal("0")),
+        "shipping_note": "미국 상품 — 아마존 한국행 배송비를 원가에 포함 (집운 운임 없음), 원가는 달러를 위안으로 환산한 값",
+        "over_limit": False,
+    }
 
 
 async def _survey_option(product_id: int, option_id: int) -> ProductOption:

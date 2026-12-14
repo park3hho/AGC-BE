@@ -23,6 +23,10 @@ BRAND_IDS = {"미닛메이드": "KR-69232", "코카콜라": "KR-68961", "스타�
 # 냉개 바코드(EAN-13) — 확인된 것만. 공식 브랜드 상품은 쿠팡이 GTIN 을 요구한다
 GTINS = {"PR-261022-0006|과립 오렌지": "6975682480058"}
 SMALL = {u for u, _ in json.load(open("/private/market/small_imgs.json"))}
+# 미국(아마존) 상품 (2026-12-14 사용자: "미국거도 다 팔거라") — 출고지·반품지는 중국 웨이하이가 아니라 미국용을 써야 한다.
+#   쿠팡 Wing 에 미국 출고지·반품지를 등록한 뒤 값을 넣는다. 비어 있으면 연습(--dry)만 되고 실제 등록은 건너뛴다.
+#   키: outboundShippingPlaceCode · returnCenterCode · returnChargeName · returnZipCode · returnAddress · returnAddressDetail · companyContactNumber
+US_PLACES = {}
 
 
 def rep_url(u):
@@ -165,7 +169,7 @@ def build_notices(m, title, im, spec_text, content, food_type):
     val = {
         "제품명": title,
         "식품의 유형": food_type,
-        "생산자 및 소재지": f"{clean(mfr)} / {clean(im.get('원산지') or '중국')}",
+        "생산자 및 소재지": f"{clean(mfr)} / {clean(im.get('원산지') or ('미국' if im.get('_country') == 'US' else '중국'))}",
         "제조연월일, 소비기한 또는 품질유지기한": clean(im.get("소비기한")) + " (상세페이지 참조)",
         "포장단위별 내용물의 용량(중량), 수량": spec_text,
         "원재료명 및 함량": clean(im.get("원재료")) + " (현지 라벨 기준, 상세페이지 참조)",
@@ -180,7 +184,7 @@ def build_notices(m, title, im, spec_text, content, food_type):
 
 
 async def build_products(conn, pid):
-    p = (await q(conn, "select id, code, title_ko, photo_url from product where id=$1", pid))[0]
+    p = (await q(conn, "select id, code, title_ko, photo_url, source_country from product where id=$1", pid))[0]
     dp = (await q(conn, "select id, content, status from detail_page where product_id=$1", pid))[0]
     if dp["status"] != "approved":
         log(f"  ! {p['code']} not approved"); return []
@@ -194,6 +198,7 @@ async def build_products(conn, pid):
         from option_price op join product_pricing pp on pp.id=op.pricing_id join product_option o on o.id=op.option_id and o.deleted_at is null
         where pp.product_id=$1 and pp.platform='coupang' and op.sale_price is not null order by o.id, op.bundle_qty""", pid)
     im = {r.get("label", ""): (r.get("value") or "") for r in ((content.get("info") or {}).get("rows") or [])}
+    im["_country"] = p.get("source_country") or "CN"
     title_ko = strip_cn(p["title_ko"])
     brand = re.split(r"[\s(]", title_ko)[0]
     hero_sub = ((content.get("hero") or {}).get("name_sub") or "").split("·")[0].strip()
@@ -227,7 +232,7 @@ async def build_products(conn, pid):
             title = f"{title} {flavor}"
         amts = list(dict.fromkeys(f"{s['amt']}{s['unit']}" for s, _, _, _ in specs))
         pname = f"{title} {'/'.join(amts)} x {counts}"[:100]
-        out.append({"pid": pid, "code": p["code"], "flavor": flavor, "pname": pname, "title": title, "brand": brand,
+        out.append({"pid": pid, "code": p["code"], "country": im["_country"], "flavor": flavor, "pname": pname, "title": title, "brand": brand,
                     "photo": next((x[3]["photo_url"] for x in specs if x[3]["photo_url"]), None) or p["photo_url"],
                     "files": files, "content": content, "im": im, "specs": specs,
                     "notice_title": f"{title} ({hero_sub})" if hero_sub and HAN.search(hero_sub) else title})
@@ -248,6 +253,11 @@ def payload(pr, cat_code, m, food_type):
                  "afterServiceInformation": "상품 상세페이지 참조", "afterServiceContactNumber": "010-7931-7429",
                  "manufacture": clean(mm.group(1) if mm else pr["brand"]), "requested": True,
                  "requiredDocuments": [], "extraInfoMessage": ""})
+    if pr.get("country") == "US":   # 미국 상품 — 미국 출고지·반품지 (US_PLACES)
+        if US_PLACES:
+            body.update(copy.deepcopy(US_PLACES))
+        else:
+            body["_us_place_missing"] = True
     tags = [re.sub(r"[^0-9A-Za-z가-힣]", "", t) for t in [pr["brand"], pr["flavor"], "중국음료", "해외직구", "중국직구", "구매대행"]]
     tags = [t for t in dict.fromkeys(tags) if 1 < len(t) <= 20][:20]
     contents = [{"contentsType": "IMAGE_NO_SPACE", "contentDetails": [{"content": PUB + f["url"], "detailType": "IMAGE"} for f in pr["files"]]}]

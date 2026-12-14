@@ -18,6 +18,9 @@ KW_CAT = [(re.compile(r"전해질|스포츠|이온"), (58770, "스포츠/이온�
 GENERIC = ["중국음료", "해외직구", "중국직구", "구매대행", "중국식품", "수입음료", "직구음료", "중국현지음료", "대륙음료", "중국편의점"]
 TEA_GENERIC = ["중국차", "티백", "해외직구", "중국직구", "구매대행", "중국식품", "수입차", "직구차", "찻잎", "차선물"]
 BAN = {"레드불", "redbull", "RedBull"}
+# 미국(아마존) 상품 태그 (2026-12-14) — 과자 스크립트(snack_cp)는 GENERIC 을 과자용으로 바꿔 쓰므로 그걸 보고 고른다
+US_BEV = ["미국음료", "해외직구", "미국직구", "아마존직구", "구매대행", "수입음료", "직구음료", "미국식품", "미국편의점", "미국탄산음료"]
+US_SNACK = ["미국과자", "미국간식", "해외직구", "미국직구", "아마존직구", "구매대행", "수입과자", "직구과자", "미국식품", "미국캔디"]
 UNIT_WORD = re.compile(r"^\d|ml$|^x$|캔$|병$|팩$|개입$|박스$")
 
 def img_ok(u):
@@ -42,7 +45,10 @@ def make_tags(pr, catname, is_tea):
     leaf = (catname.split(">")[-1].strip() if catname else "")
     if leaf: words.append(leaf)
     words += [pr["brand"] + (strip_cn(pr["flavor"]) or "")]
-    words += (TEA_GENERIC if is_tea else GENERIC)
+    if pr.get("country") == "US":
+        words += US_SNACK if "중국과자" in GENERIC else US_BEV
+    else:
+        words += (TEA_GENERIC if is_tea else GENERIC)
     out = []
     for w in words:
         w = re.sub(r"[^0-9A-Za-z가-힣]", "", w or "")
@@ -154,6 +160,8 @@ async def main(args):
             log(f"== {key} {pr['pname']} | cat {cat} {catname} | 무료배송 | tags {len(tags)} {tags} | " + str([(i['itemName'], i['salePrice'], i['externalVendorSku']) for i in body['items']]))
             if dry:
                 json.dump(body, open(f"/private/market/cpnew_{pr['code']}.json", "w"), ensure_ascii=False); continue
+            if body.pop("_us_place_missing", None):
+                log(f"  ! {key} 미국 출고지·반품지 미등록 (cp_base.US_PLACES) — 건너뜀"); continue
             for attempt in range(3):
                 try:
                     r = await call("POST", SP, "", body)
