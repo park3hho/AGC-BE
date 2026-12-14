@@ -10,6 +10,7 @@
 import math
 import re
 from decimal import Decimal
+import asyncio
 from xml.sax.saxutils import escape
 
 from core.detail_page_config import ExportPlatform
@@ -21,6 +22,8 @@ from models.product.price_survey import ProductOption
 from models.product.pricing import OptionPrice, ProductPricing
 from services.pricing.exchange_rate_service import ExchangeRateService
 from services.pricing.shipping_service import option_shipping
+from services.order.market_clients import _coupang_get
+from services.product.listing_service import COUPANG_PRODUCTS_PATH, _ok
 from services.product.product_service import alive_products
 
 FILES_BASE = "https://api.eidofood.com"
@@ -39,7 +42,7 @@ MAX_NAME = 100
 #   선결제 배송비 3.3% · 제휴채널 2% 는 무료배송이라 제외.
 #   판매가 = max(원가×1.1, 원가+2,000) ÷ (1 − 13%), 100원 올림 → 카드 환차 보정(×1.015, 쿠팡·네이버와 같음).
 #   원가 = (상품가 위안 + 집운 배송비 위안) × 현재 환율 (가격 책정 화면과 같은 식).
-#   반품 · 교환 배송비 = 쿠팡 설정과 같게: 5,000원, 옵션 실제 무게 8kg 넘으면 10,000원 (cp_base.payload returnCharge).
+#   반품 · 교환 배송비 = 쿠팡 설정과 같게: 반품(편도) 5,000원 · 교환(왕복) 10,000원, 옵션 실제 무게 8kg 넘으면 두 배 (cp_base.payload returnCharge).
 ASSUMED_FEE_RATE_PCT = Decimal("13")
 ASSUMED_PAYMENT_FEE_PCT = Decimal("0")
 MIN_MARKUP = Decimal("1.1")
@@ -53,7 +56,6 @@ def assumed_price(cost_krw: Decimal) -> int:
     rate = (ASSUMED_FEE_RATE_PCT + ASSUMED_PAYMENT_FEE_PCT) / 100
     base = max(cost_krw * MIN_MARKUP, cost_krw + MIN_PROFIT) / (1 - rate)
     return apply_card_fx_buffer(int(math.ceil(base / PRICE_UNIT - Decimal("1e-9"))) * PRICE_UNIT, PRICE_UNIT)
-MAX_TAGS = 10   # 11번가 검색 태그 — 쿠팡 태그 앞쪽에서
 
 
 def pick_category(category: str | None, title: str) -> tuple[int, str]:
@@ -86,36 +88,139 @@ async def _detail_images(product_id: int) -> list[str]:
     return [FILES_BASE + f["url"] for f in (e.files if e else []) if f.get("url")]
 
 
-def _x(tag: str, v) -> str:
+HANJA = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+NOTI_TYPE = "891031"   # 가공식품
+NOTI = [("176317774", "제품명"), ("23757000", "식품의 유형"), ("176400445", "생산자 및 소재지"),
+        ("176398001", "제조연월일"), ("42155152", "포장단위별"), ("23757245", "원재료명"), ("23757095", "영양성분"),
+        ("23757260", "유전자변형"), ("176312674", "소비자안전"), ("42154823", "수입식품"), ("23756754", "전화번호")]
+AS_DETAIL = "해외구매대행 상품으로 국내 제조사 A/S 대상이 아닙니다. 상품 이상은 11번가 상품 Q&A로 남겨 주세요."
+RTN_DETAIL = ("해외구매대행 상품으로 중국 현지에서 구매 후 해운으로 배송됩니다. "
+              "단순 변심 반품은 수령 후 7일 이내 가능하며 반품 배송비 {rtn:,}원(교환 왕복 {exch:,}원)이 부과됩니다. "
+              "상품 하자·오배송은 판매자가 배송비를 부담합니다. 반품 전 11번가 상품 Q&A로 먼저 문의해 주세요.")
+
+
+def x(tag, v):
     return f"<{tag}>{escape(str(v))}</{tag}>"
 
 
-def build_xml(d: dict) -> str:
-    """등록 XML — d: name · category · price(대표가) · options[{name, add, stock, sku}] · images · detail_images · tags
-    · brand · origin · seller_code · addr_out · addr_in · ship_fee · return_fee · exchange_fee."""
-    imgs = "".join(_x(f"prdImage0{i + 1}", u) for i, u in enumerate(d["images"][:5]))
-    html = "".join(f'<img src="{u}" style="display:block;max-width:860px;width:100%">' for u in d["detail_images"])
-    tags = "".join(f"<ProductTag>{_x('tagName', t)}</ProductTag>" for t in d["tags"][:MAX_TAGS])
+def cdata(tag, v):
+    return f"<{tag}><![CDATA[{v}]]></{tag}>"
+
+
+def strip_cn(s):
+    s = re.sub(r"\(([^)]*)\)", lambda m: "" if HANJA.search(m.group(1)) and not re.search(r"[가-힣]", m.group(1)) else m.group(0), s or "")
+    return re.sub(r"\s+", " ", HANJA.sub("", s)).replace("()", "").strip()
+
+
+def euckr(s):
+    """EUC-KR 로 못 쓰는 글자(간체 한자 등) 빼기 — 11번가 API 는 EUC-KR 만 받는다."""
+    out = "".join(ch for ch in (s or "") if _enc_ok(ch))
+    return re.sub(r"\(\s*[,/·\s]*\)", "", re.sub(r"[ \t]+", " ", out)).strip(" ·,/")
+
+
+def _enc_ok(ch):
+    try:
+        ch.encode("euc-kr"); return not HANJA.search(ch)
+    except UnicodeEncodeError:
+        return False
+
+
+def fix_category(name, cur):
+    if re.search(r"젤리|구미|사탕|캔디|초콜릿", name):
+        return CATEGORIES["candy"][0]
+    if re.search(r"과자|케이크|(?<!차)파이|라탸오|칩|쿠키|크래커|스낵|비스킷|감자튀김", name):
+        return CATEGORIES["snack"][0]
+    return cur
+
+
+def opt_value(name):
+    v = strip_cn(name)
+    v = re.sub(r"\s*\([^)]*(상자|묶음).*$", "", v)          # 상자 크기 · 묶음 안내 빼기
+    v = re.sub(r"[\[\]&#;\"%<>†|]", "", v).strip()
+    if len(v) > 30:
+        a, _, b = v.partition(" / ")
+        v = (a[:18] + " / " + b)[:30] if b else v[:30]
+    return v.strip()
+
+
+async def coupang_info(pid):
+    brand, notices = None, {}
+    for l in await MarketListing.filter(product_id=pid, platform="coupang", deleted_at=None):
+        try:
+            d = _ok(await _coupang_get(f"{COUPANG_PRODUCTS_PATH}/{l.market_product_id}", "")).get("data") or {}
+        except Exception as e:
+            print("  coupang get fail", l.market_product_id, str(e)[:80]); continue
+        brand = brand or d.get("brand")
+        for it in d.get("items") or []:
+            for n in it.get("notices") or []:
+                notices.setdefault(n.get("noticeCategoryDetailName") or "", n.get("content") or "")
+        await asyncio.sleep(0.3)
+        if notices:
+            break
+    return brand, notices
+
+
+def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str, str, list[str]]:
+    """11번가 공식 명세(상품등록, 2026-12-15 Developer 2 확인) 기준 등록 XML. 반환 (xml, 상품명, 문제 목록)."""
+    probs = []
+    base = d["price"]
     opts = ""
     if d["options"]:
-        items = "".join("<ProductOptionItem>" + _x("colOptPrice", o["add"]) + _x("colValue0", o["name"]) + _x("colCount", o["stock"])
-                        + _x("colSellerStockCd", o["sku"]) + "</ProductOptionItem>" for o in d["options"])
-        opts = "<ProductOption>" + _x("useOptYn", "Y") + _x("colTitle", "옵션") + items + "</ProductOption>"
-    return ("<?xml version=\"1.0\" encoding=\"euc-kr\"?><Product>"
-            + _x("abrdBuyPlace", "D") + _x("selMthdCd", "01") + _x("dispCtgrNo", d["category"]) + _x("prdTypCd", "01")
-            + _x("prdNm", d["name"][:MAX_NAME]) + _x("brand", d["brand"] or "기타") + _x("orgnTypCd", "03") + _x("orgnNmVal", d["origin"])
-            + _x("sellerPrdCd", d["seller_code"]) + _x("prdSelQty", sum(o["stock"] for o in d["options"]) or 999)
-            + _x("prdStatCd", "01") + _x("minorSelCnYn", "Y") + imgs + tags
-            + f"<htmlDetail><![CDATA[{html}]]></htmlDetail>"
-            + _x("selPrc", d["price"]) + _x("dlvCnAreaCd", "01") + _x("dlvWyCd", "01")
-            + _x("dlvCstInstBasiCd", "01" if not d["ship_fee"] else "02") + _x("dlvCst4", d["ship_fee"]) + _x("bndlDlvCnYn", "N")
-            + _x("dlvCstPayTypCd", "01") + _x("addrSeqOut", d["addr_out"]) + _x("addrSeqIn", d["addr_in"])
-            + _x("rtngdDlvCst", d["return_fee"]) + _x("exchDlvCst", d["exchange_fee"])
-            + opts + "</Product>")
+        seen, items = set(), []
+        for o in d["options"]:
+            v = opt_value(o["name"])
+            if v in seen:
+                v = (v[:26] + f" {len(seen)}")
+            seen.add(v)
+            if not (-base * 0.5 <= o["add"] <= base * 1.0):
+                probs.append(f"옵션가 범위 밖: {v} {o['add']:+}")
+            items.append("<ProductOption>" + x("useYn", "Y") + x("colOptPrice", o["add"]) + x("colValue0", v)
+                         + x("colCount", o["stock"]) + x("colSellerStockCd", o["sku"]) + "</ProductOption>")
+        opts = x("optSelectYn", "Y") + x("txtColCnt", 1) + x("colTitle", "맛/구성") + x("prdExposeClfCd", "00") + "".join(items)
+    imgs = "".join(x(f"prdImage0{i + 1}", u) for i, u in enumerate(d["images"][:4]))
+    html = "".join(f'<img src="{u}" style="display:block;max-width:860px;width:100%">' for u in d["detail_images"])
+    name = strip_cn(d["name"])[:100]
+    words = [w for w in re.sub(r"^\[[^\]]*\]\s*", "", name).split(" ") if w not in ("중국", "중국판")]
+    brand_txt = euckr(brand if brand and brand.upper() != "GENERIC" else (words[0] if words else "")) or "알수없음"
+    noti_items = []
+    for code, key in NOTI:
+        val = euckr(next((v for k, v in notices.items() if key in k.replace(" ", "") or key in k), "")) or "상품 상세페이지 참조"
+        if key == "제품명":
+            val = name
+        if key == "생산자 및 소재지" and not re.search(r"[가-힣A-Za-z]{2}", val.replace("중국", "")):
+            val = f"{brand_txt} 제조사 / 중국"
+        noti_items.append("<item>" + x("code", code) + cdata("name", val[:500]) + "</item>")
+    if not notices:
+        probs.append("쿠팡 고시정보 없음 (상세 참조로 채움)")
+    name = strip_cn(d["name"])[:100]
+    xml = ("<?xml version=\"1.0\" encoding=\"euc-kr\"?><Product>"
+           + x("abrdBuyPlace", "D") + x("selMthdCd", "01") + x("dispCtgrNo", cat) + x("prdTypCd", "01")
+           + cdata("prdNm", name) + x("brand", brand_txt)
+           + x("rmaterialTypCd", "05") + x("orgnTypCd", "03") + x("orgnNmVal", d["origin"])
+           + x("sellerPrdCd", d["seller_code"]) + x("suplDtyfrPrdClfCd", "01") + x("forAbrdBuyClf", "02")
+           + x("prdStatCd", "01") + x("minorSelCnYn", "Y") + imgs + cdata("htmlDetail", html)
+           + x("selPrc", base) + opts + x("prdSelQty", sum(o["stock"] for o in d["options"]) or 99)
+           + x("dlvCnAreaCd", "02") + x("dlvWyCd", "01") + x("dlvCstInstBasiCd", "01") + x("bndlDlvCnYn", "N")
+           + x("dlvCstPayTypCd", "03") + x("jejuDlvCst", 0) + x("islandDlvCst", 0)
+           + x("addrSeqOut", d["addr_out"]) + x("addrSeqIn", d["addr_in"])
+           + x("rtngdDlvCst", d["return_fee"]) + x("exchDlvCst", d["exchange_fee"])
+           + cdata("asDetail", AS_DETAIL) + cdata("rtngExchDetail", RTN_DETAIL.format(rtn=d["return_fee"], exch=d["exchange_fee"]))
+           + x("dlvClf", "02")
+           + "<ProductNotification>" + x("type", NOTI_TYPE) + "".join(noti_items) + "</ProductNotification>"
+           + x("prcCmpExpYn", "Y") + "</Product>")
+    if not d["detail_images"]:
+        probs.append("상세 이미지 없음")
+    if not (d["addr_out"] and d["addr_in"]):
+        probs.append("주소 번호 없음")
+    try:
+        xml.encode("euc-kr")
+    except UnicodeEncodeError as e:
+        probs.append(f"EUC-KR 변환 불가 글자: {xml[e.start:e.end]!r}")
+    return xml, name, probs
 
 
 async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict:
-    """등록 미리보기 — 보내지 않는다. prices: {옵션 id: 11번가 판매가}. 없으면 쿠팡 판매가를 참고로 넣고 ready=False."""
+    """등록 미리보기 (가격 · 점검) — 보내지 않는다. XML 은 full_preview / build_xml (쿠팡 고시정보 필요). prices: {옵션 id: 11번가 판매가}. 없으면 쿠팡 판매가를 참고로 넣고 ready=False."""
     p = await alive_products().get_or_none(id=product_id)
     if not p:
         return {"ok": False, "reason": "제품 없음"}
@@ -142,11 +247,10 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
                 "sku": f"{p.code}-{o.id}"} for o in opts if o.id in use]
     photos = [u if u.startswith("http") else FILES_BASE + u for u in ([p.photo_url] + list(p.photos or [])) if u]
     cat, cat_name = pick_category(p.category, p.title_ko or "")
-    tags = list(dict.fromkeys(t for t in (p.search_tags or []) if t))[:MAX_TAGS] if hasattr(p, "search_tags") else []
     d = {"name": p.title_ko or p.title_cn, "category": cat, "price": base, "options": options if len(options) > 1 else [],
-         "images": list(dict.fromkeys(photos)), "detail_images": await _detail_images(p.id), "tags": tags,
+         "images": list(dict.fromkeys(photos)), "detail_images": await _detail_images(p.id),
          "brand": getattr(p, "brand", None), "origin": {"US": "미국", "JP": "일본"}.get(p.source_country, "중국"),
-         "seller_code": p.code, "addr_out": "", "addr_in": "", "ship_fee": 0, "return_fee": fee, "exchange_fee": fee}
+         "seller_code": p.code, "addr_out": "", "addr_in": "", "ship_fee": 0, "return_fee": fee, "exchange_fee": fee * 2}
     try:   # 출고지 · 반품지 = 셀러오피스 주소록 첫 번째 (지금 집운 웨이하이 1개씩)
         from services.order import elevenst_client as ec
         ad = await ec.addresses()
@@ -160,11 +264,23 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
                                  (f"판매가 · 수수료 13% · 반품/교환비 = {ASSUMED_LABEL}값 (사용자 확정 전)", not prices),
                                  ("승인된 상세 이미지 없음", not d["detail_images"]),
                                  ("출고지 · 반품지 주소 번호 미정", not d["xml_ready_addr"]),
-                                 ("검색 태그 10개 미만 (AGENTS 규칙)", len(d["tags"]) < 10),
                                  ) if bad]
     rows = [{"option_id": o.id, "name": f"{o.option1}{' / ' + o.option2 if o.option2 else ''}", "cost": int(costs[o.id]) if o.id in costs else None,
              "price": use.get(o.id), "assumed": not (prices or {}).get(o.id), "coupang": ref.get(o.id)} for o in opts]
-    return {"ok": True, "ready": not problems, "problems": problems, "category": cat_name, "data": d, "xml": build_xml(d),
+    return {"ok": True, "ready": not problems, "problems": problems, "category": cat_name, "data": d,
             "pricing": {"label": ASSUMED_LABEL if not prices else "확정", "fee_rate_pct": str(ASSUMED_FEE_RATE_PCT),
-                        "payment_fee_pct": str(ASSUMED_PAYMENT_FEE_PCT), "fx": str(fx), "return_fee": fee, "exchange_fee": fee,
+                        "payment_fee_pct": str(ASSUMED_PAYMENT_FEE_PCT), "fx": str(fx), "return_fee": fee, "exchange_fee": fee * 2,
                         "return_fee_label": ASSUMED_LABEL, "rows": rows}}
+
+
+async def full_preview(product_id: int, prices: dict[int, int] | None = None) -> dict:
+    """미리보기 + 쿠팡 라이브 상품의 브랜드 · 고시정보로 공식 명세 XML 까지. 보내지 않는다 (scripts/market/st_new.py 가 씀)."""
+    r = await preview(product_id, prices)
+    if not r.get("ok"):
+        return r
+    d = r["data"]
+    cat = fix_category(d["name"], d["category"])
+    brand, notices = await coupang_info(product_id)
+    xml, name, probs = build_xml(d, brand, notices, cat)
+    return {**r, "xml": xml, "name": name, "brand": brand, "cat": cat, "notices": len(notices),
+            "problems": r["problems"] + probs, "ready": r["ready"] and not probs}
