@@ -160,6 +160,29 @@ async def coupang_info(pid):
     return brand, notices
 
 
+def cut_bytes(s: str, limit: int = 100) -> str:
+    """EUC-KR 바이트 기준으로 자르기 — 11번가 상품명 100Byte (한글 2바이트). 낱말 중간에서 자르지 않게 뒤 공백까지."""
+    out = ""
+    for ch in s:
+        if len((out + ch).encode("euc-kr", "replace")) > limit:
+            return out.rsplit(" ", 1)[0].strip() if " " in out else out
+        out += ch
+    return out
+
+
+def _img_ok(url: str, min_side: int = 300) -> bool:
+    """11번가 상품 이미지는 300×300 이상 — 우리 파일(/files/…)이면 크기를 읽어 본다. 못 읽으면 통과."""
+    if "/files/" not in url:
+        return True
+    try:
+        from services.product.detail_export_service import jpeg_size, png_size
+        b = open("/uploads/" + url.split("/files/", 1)[1], "rb").read()
+        sz = jpeg_size(b) or png_size(b)
+        return not sz or (sz[0] >= min_side and sz[1] >= min_side)
+    except Exception:
+        return True
+
+
 def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str, str, list[str]]:
     """11번가 공식 명세(상품등록, 2026-12-15 Developer 2 확인) 기준 등록 XML. 반환 (xml, 상품명, 문제 목록)."""
     probs = []
@@ -177,9 +200,9 @@ def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str,
             items.append("<ProductOption>" + x("useYn", "Y") + x("colOptPrice", o["add"]) + x("colValue0", v)
                          + x("colCount", o["stock"]) + x("colSellerStockCd", o["sku"]) + "</ProductOption>")
         opts = x("optSelectYn", "Y") + x("txtColCnt", 1) + x("colTitle", "맛/구성") + x("prdExposeClfCd", "00") + "".join(items)
-    imgs = "".join(x(f"prdImage0{i + 1}", u) for i, u in enumerate(d["images"][:4]))
+    imgs = "".join(x(f"prdImage0{i + 1}", u) for i, u in enumerate([u for u in d["images"] if _img_ok(u)][:4]))
     html = "".join(f'<img src="{u}" style="display:block;max-width:860px;width:100%">' for u in d["detail_images"])
-    name = strip_cn(d["name"])[:100]
+    name = cut_bytes(strip_cn(d["name"]), 100)
     words = [w for w in re.sub(r"^\[[^\]]*\]\s*", "", name).split(" ") if w not in ("중국", "중국판")]
     brand_txt = euckr(brand if brand and brand.upper() != "GENERIC" else (words[0] if words else "")) or "알수없음"
     noti_items = []
@@ -192,7 +215,7 @@ def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str,
         noti_items.append("<item>" + x("code", code) + cdata("name", val[:500]) + "</item>")
     if not notices:
         probs.append("쿠팡 고시정보 없음 (상세 참조로 채움)")
-    name = strip_cn(d["name"])[:100]
+    name = cut_bytes(strip_cn(d["name"]), 100)
     xml = ("<?xml version=\"1.0\" encoding=\"euc-kr\"?><Product>"
            + x("abrdBuyPlace", "D") + x("selMthdCd", "01") + x("dispCtgrNo", cat) + x("prdTypCd", "01")
            + cdata("prdNm", name) + x("brand", brand_txt)
