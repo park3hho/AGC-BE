@@ -116,12 +116,25 @@ class HowTo(_In):
     items: list[HowItem] = Field(default_factory=list, max_length=4)
 
 
+class PageNoticeItem(_In):
+    title: str = Field(default="", max_length=T_SHORT)
+    body: str = Field(default="", max_length=T_LINE)
+
+
+class PageNotice(_In):
+    """S6 안내 페이지별 대체 — 중국 밖(미국 등) 상품용. 있으면 공통 안내(중국 타오바오 기준) 대신 이걸 그린다."""
+    title: str = Field(default="", max_length=T_SHORT)
+    items: list[PageNoticeItem] = Field(default_factory=list, max_length=10)
+    request_title: str = Field(default="", max_length=T_SHORT)   # 맨 아래 '찾는 제품 요청' 제목 (비면 기본)
+
+
 class DetailContent(_In):
     hero: Hero = Field(default_factory=Hero)
     points: Points = Field(default_factory=Points)
     flavors: Flavors = Field(default_factory=Flavors)
     info: Info = Field(default_factory=Info)
     howto: HowTo = Field(default_factory=HowTo)
+    notice: Optional[PageNotice] = None   # 2026-12-14 미국 상품 — 없으면 공통 안내
 
 
 class DetailPageSave(BaseModel):
