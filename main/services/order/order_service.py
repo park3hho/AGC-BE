@@ -19,6 +19,7 @@ from core.settle_config import FAST_SETTLE_ENABLED, FAST_SETTLE_LAG_DAYS, FAST_S
 from models.order.order import MarketOrder, OrderEvent, OrderSyncRun
 from models.order.jiyun import JiyunShipment
 from models.order.purchase import TaobaoPurchase
+from services.order import elevenst_client as ec
 from services.order import market_clients as mc
 from services.order import shop_orders as so
 from services.order.pccc import (PcccInput, check_pccc, mask_name, mask_phone, norm_pccc, norm_phone, norm_zip,
@@ -27,8 +28,8 @@ from utils.code_gen import CODE_ISSUE_RETRIES, ORDER_CODE_PREFIX, TEST_ORDER_COD
 
 logger = logging.getLogger(__name__)
 KST = timezone(timedelta(hours=9))
-MARKETS = ("naver", "coupang", "shop")
-MARKET_LABEL = {"naver": "네이버", "coupang": "쿠팡", "shop": "자사몰"}
+MARKETS = ("naver", "coupang", "shop", "11st")
+MARKET_LABEL = {"naver": "네이버", "coupang": "쿠팡", "shop": "자사몰", "11st": "11번가"}
 FIRST_RANGE = timedelta(days=3)          # 처음 수집할 때 거슬러 올라갈 기간
 OVERLAP = timedelta(minutes=10)          # 지난 수집과 겹쳐 받는 구간 (빠짐 방지)
 MAX_RANGE = timedelta(days=31)
@@ -45,6 +46,9 @@ COUPANG_STAGE = {
     "ACCEPT": "received", "INSTRUCT": "received", "DEPARTURE": "processing", "DELIVERING": "processing",
     "FINAL_DELIVERY": "done", "NONE_TRACKING": "processing",
 }
+# 11번가 — 상태별 목록 경로로 정한 상태 (elevenst_client.ORDER_LISTS). 원래 주문상태 코드(ordPrdStat)는 원본에 남는다
+ELEVENST_STAGE = {"PAID": "received", "PACKAGING": "received", "SHIPPING": "processing", "DELIVERED": "done", "DECIDED": "done"}
+ELEVENST_LOOKBACK = timedelta(days=7) - timedelta(minutes=2)   # 매 수집 최근 7일을 다시 읽어 상태 변화를 따라간다 (조회 한도 7일)
 TRACKED = ("market_status", "confirmed", "stage", "quantity", "total_price", "product_name", "option_name", "ship_due_at",
            "claim_type", "claim_status")
 CLAIM_FIELDS = ("claim_type", "claim_status", "claim_at")
@@ -158,6 +162,87 @@ def parse_coupang(box: dict) -> list[dict]:
             "pccc": pccc, "otp": ov.get("otpNumber") or None, "raw": box,
         })
     return out
+
+
+_PCCC_RE = re.compile(r"^[Pp]\d{12}$")
+
+
+def _pick(d: dict, *keys):
+    for k in keys:
+        v = d.get(k)
+        if v not in (None, "", "null"):
+            return v
+    return None
+
+
+def _dt11(v) -> datetime | None:
+    """11번가 날짜 — '2026-12-15 10:11:12' · '20261215101112' · '202612151011' 등. KST."""
+    if not v:
+        return None
+    s = re.sub(r"\D", "", str(v))
+    for fmt, n in (("%Y%m%d%H%M%S", 14), ("%Y%m%d%H%M", 12), ("%Y%m%d", 8)):
+        if len(s) >= n:
+            try:
+                return datetime.strptime(s[:n], fmt).replace(tzinfo=KST)
+            except ValueError:
+                continue
+    return None
+
+
+def parse_11st(it: dict) -> list[dict]:
+    """11번가 주문 1줄 = 주문번호(ordNo) + 주문순번(ordPrdSeq). 발송 단위 = 배송번호(dlvNo).
+    응답 필드 이름은 첫 실주문에서 다시 확인한다 (12-15 기준 0건) — 비슷한 이름 몇 개를 차례로 본다.
+    통관부호는 칸 이름이 확실치 않아 P + 숫자 12자리인 값을 찾는다."""
+    status = it.get("_status") or "PAID"
+    pccc_raw = _pick(it, "psnCscUniqNo", "prsnCstmsClrnCd", "customsCd", "ordPrsnCstmsClrnNo")
+    if not pccc_raw:
+        pccc_raw = next((v for v in it.values() if isinstance(v, str) and _PCCC_RE.match(v.strip())), None)
+    ord_no, seq = str(it.get("ordNo") or ""), str(it.get("ordPrdSeq") or "1")
+    if not ord_no:
+        return []
+    return [{
+        "market": "11st", "line_no": f"{ord_no}-{seq}", "order_no": ord_no,
+        "ship_unit_no": str(_pick(it, "dlvNo") or f"{ord_no}-{seq}"), "market_status": status,
+        "confirmed": status != "PAID", "stage": ELEVENST_STAGE.get(status, "received"),
+        "ordered_at": _dt11(_pick(it, "ordDt", "ordDtm")), "paid_at": _dt11(_pick(it, "ordStlEndDt", "stlEndDt", "ordDt")),
+        "ship_due_at": _dt11(_pick(it, "dlvSndDueDt", "sndPlnDd", "dlvDueDt")),
+        "product_name": str(_pick(it, "prdNm") or "")[:300], "option_name": _pick(it, "slctPrdOptNm", "optNm"),
+        "seller_code": _pick(it, "sellerPrdCd"), "market_product_id": _pick(it, "prdNo"),
+        "market_option_id": _pick(it, "prdStckNo", "sellerStockCd"),
+        "quantity": int(_money(_pick(it, "ordQty")) or 1), "unit_price": _money(_pick(it, "selPrc")),
+        "total_price": _money(_pick(it, "ordPayAmt", "ordAmt")),
+        "receiver_name": _pick(it, "rcvrNm") or "", "phone": norm_phone(_pick(it, "rcvrPrtblNo", "rcvrTlphn")),
+        "contact_phone": norm_phone(_pick(it, "rcvrPrtblNo", "rcvrTlphn", "ordPrtblTel")),
+        "zip": norm_zip(_pick(it, "rcvrMailNo")),
+        "address": " ".join(x for x in (_pick(it, "rcvrBaseAddr"), _pick(it, "rcvrDtlsAddr")) if x),
+        "pccc": norm_pccc(pccc_raw), "otp": None, "raw": it,
+    }]
+
+
+async def apply_11st_claims(start: datetime, end: datetime, actor: dict, run) -> int:
+    """11번가 취소 · 반품 · 교환 요청 → 해당 주문 줄에 클레임 표시. 단계는 그대로 (판매자 처리 필요) — 완료는 주문 목록에서 빠지며 반영.
+    반환: 바뀐 주문 줄 수."""
+    changed = 0
+    for it in await ec.claims(start, end):
+        ord_no, seq = str(it.get("ordNo") or ""), it.get("ordPrdSeq")
+        if not ord_no:
+            continue
+        ctype = it.get("_claim")
+        cstatus = str(_pick(it, "clmStat", "ordPrdCnStatus", "ordPrdStat") or "REQUESTED")
+        reason = _pick(it, "clmReqRsnNm", "clmReqCont", "ordCnRsnNm", "clmReqRsn")
+        qs = MarketOrder.filter(market="11st", order_no=ord_no)
+        if seq:
+            qs = qs.filter(line_no=f"{ord_no}-{seq}")
+        for o in await qs:
+            before = (o.claim_type, o.claim_status)
+            if before == (ctype, cstatus) and o.claim_reason == reason:
+                continue
+            o.claim_type, o.claim_status, o.claim_reason = ctype, cstatus, reason
+            o.claim_at = _dt11(_pick(it, "clmReqDt", "reqDt", "createDt")) or o.claim_at
+            await o.save(update_fields=["claim_type", "claim_status", "claim_at", "claim_reason", "updated_at"])
+            await _log_claim(o, actor, run, before, {"source": "11st_api", "list": ctype})
+            changed += 1
+    return changed
 
 
 # ------------------------------------------------------------ 기록
@@ -277,6 +362,8 @@ def market_stage(o_or_line) -> str:
     market = o_or_line["market"] if isinstance(o_or_line, dict) else o_or_line.market
     if market == "shop":
         return so.SHOP_STAGE.get(status, "received")
+    if market == "11st":
+        return ELEVENST_STAGE.get(status, "received")
     return (NAVER_STAGE if market == "naver" else COUPANG_STAGE).get(status, "received")
 
 
@@ -804,6 +891,10 @@ async def collect_market(market: str, auth: dict | None, trigger: str = "manual"
                 ids = await mc.naver_changed_product_order_ids(start, end)
                 items = await mc.naver_product_orders(ids) if ids else []
                 lines = [ln for it in items for ln in parse_naver(it)]
+            elif market == "11st":   # 상태별 목록 — 최근 7일을 매번 다시 읽어 상태 변화를 따라간다 (읽기 전용)
+                items = await ec.orders(min(start, end - ELEVENST_LOOKBACK), end)
+                lines = [ln for it in items for ln in parse_11st(it)]
+                lines = list({ln["line_no"]: ln for ln in lines}.values())   # 같은 줄은 나중 단계가 이긴다
             else:
                 boxes = await mc.coupang_ordersheets(start, end)
                 lines = [ln for b in boxes for ln in parse_coupang(b)]
@@ -820,6 +911,8 @@ async def collect_market(market: str, auth: dict | None, trigger: str = "manual"
                     run.changed += await apply_naver_settle(actor, run, force=trigger != "poller")
                 except mc.MarketApiError as e:
                     logger.warning(f"네이버 정산 실패: run={run.id} {str(e)[:200]}")
+            if market == "11st":
+                run.changed += await apply_11st_claims(min(start, end - ELEVENST_LOOKBACK), end, actor, run)
             if market == "coupang":   # 송장 올린 뒤 상태(배송중·배송완료)는 발주서 목록 조회에 안 나온다 → 한 건씩
                 run.changed += await refresh_coupang_open(actor, run)
             if market == "coupang":   # 취소·반품 요청은 발주서 목록에 안 나온다 → 따로
@@ -934,6 +1027,12 @@ def amount_of(o: MarketOrder, raw: dict | None) -> dict | None:
                 "paid": _units(po.get("totalPaymentAmount")), "fee": sum(v for _, v in fees),
                 "fee_detail": [{"label": k, "amount": v} for k, v in fees], "fee_rate": None,
                 "settlement": _units(settle) if settle is not None else None, "estimated": False, "actual": False}
+    if o.market == "11st":   # 11번가 — 주문 금액 · 결제 금액만 (수수료 · 정산 예정은 정산 API 확인 뒤)
+        total = _units(_pick(raw, "ordAmt")) or (o.total_price or 0)
+        paid = _units(_pick(raw, "ordPayAmt")) or total
+        disc = max(0, total - paid)
+        return {"total": total, "discount": disc, "discount_market": 0, "discount_seller": disc, "paid": paid, "fee": None,
+                "fee_detail": [], "fee_rate": None, "settlement": None, "estimated": True, "actual": False}
     # 쿠팡 — 발주서 orderItems 중 이 줄(vendorItemId). 정산 예정은 발주서에 없어 수수료율로 추정, 매출내역이 오면 실제 값
     items = raw.get("orderItems") or []
     oi = next((x for x in items if str(x.get("vendorItemId")) == str(o.market_option_id)), items[0] if items else {})
@@ -1208,6 +1307,12 @@ class OrderService:
                         why = f"자사몰 주문이 결제 완료 상태가 아닙니다 ({row['status'] if row else '없음'}/{row['stage'] if row else '-'})"
                     raise mc.MarketApiError(why)
                 res = {"result": {str(o.ship_unit_no): (True, "자사몰 주문 확인")}}
+            elif o.market == "11st":
+                if o.market_status != "PAID":
+                    raise HTTPException(status_code=409, detail=f"11번가 상태가 결제완료가 아니라서 보낼 수 없습니다 (지금 {o.market_status}).")
+                ord_no, _, seq = o.line_no.partition("-")
+                ok11, msg11 = await ec.confirm(ord_no, seq or "1", o.ship_unit_no)
+                res = {"result": {str(o.ship_unit_no): (ok11, msg11)}}
             elif o.market == "coupang":
                 if o.market_status != "ACCEPT":
                     raise HTTPException(status_code=409, detail=f"쿠팡 상태가 결제완료(ACCEPT)가 아니라서 보낼 수 없습니다 (지금 {o.market_status}). 먼저 다시 수집해 주세요.")
@@ -1229,6 +1334,8 @@ class OrderService:
             r.confirmed = True
             if r.market == "coupang":
                 r.market_status = "INSTRUCT"
+            elif r.market == "11st":
+                r.market_status = "PACKAGING"
             elif r.market == "shop":
                 r.market_status = "CONFIRMED"
             await r.save(update_fields=["confirmed", "market_status", "updated_at"])

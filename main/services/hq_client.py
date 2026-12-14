@@ -31,6 +31,7 @@ TIMEOUT_SEC = 10
 # 고정 코드 (HQ API 키 code) — label 은 옛 AGC 와 같다
 NAVER_COMMERCE = "naver_commerce"
 COUPANG_OPENAPI = "coupang_openapi"
+ELEVENST_OPENAPI = "elevenst_openapi"   # 11번가 Open API (2026-12-15) — 헤더 openapikey · 허용 IP 등록
 UNIPASS = "unipass"
 
 _cache: dict[str, tuple[float, object]] = {}   # key → (받은 시각, 값)

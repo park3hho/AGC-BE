@@ -16,7 +16,7 @@ router = APIRouter(prefix="/orders", tags=["Order"])
 # 주문에는 개인정보(수취인·통관부호)가 있어 order 권한이 따로 있다. 응답에는 가린 값만 나간다.
 # ⚠️ 이 파일의 로그에는 주문 원문·개인정보를 남기지 않는다.
 
-Market = Literal["naver", "coupang", "shop"]
+Market = Literal["naver", "coupang", "shop", "11st"]
 
 
 class CollectBody(BaseModel):
