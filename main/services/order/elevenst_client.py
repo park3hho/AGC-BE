@@ -168,7 +168,7 @@ def _guard(what: str) -> None:
 def _result(root) -> tuple[bool, str]:
     d = _flat(root)
     code = str(d.get("result_code") or d.get("resultCode") or "")
-    msg = d.get("result_text") or d.get("result_message") or d.get("resultMessage") or ""
+    msg = d.get("result_text") or d.get("result_message") or d.get("resultMessage") or d.get("message") or ""
     return code in ("0", "200"), f"{code} {msg}".strip()
 
 

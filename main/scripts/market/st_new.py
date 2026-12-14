@@ -25,32 +25,73 @@ from models.product.listing import MarketListing
 from services.product import elevenst_listing as el
 
 OUT = Path("/private/market/st_dry")
+SENT = Path("/private/market/st_sent.json")   # 보낸 기록 {pid: {prdNo, at, price}} — 다시 실행해도 같은 제품을 두 번 올리지 않는다
+# 보내도 되는 문제 (가정값 · 판매 이력 — 2026-12-15 사용자 "다 올려 최대한") / 나머지는 막는다
+SOFT = ("판매가 · 수수료", "쿠팡 판매 이력 없음", "쿠팡 고시정보 없음")
+
+
+def _load_sent():
+    try:
+        return json.loads(SENT.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 async def main(argv):
     send = "--send" in argv
+    every = "--all" in argv          # 쿠팡에 올라간 모든 제품 (기본은 쿠팡 판매 이력 있는 것만)
+    limit = next((int(a.split("=")[1]) for a in argv if a.startswith("--limit=")), 500)   # 11번가 하루 등록 한도 500
     pids = [int(a) for a in argv if a.isdigit()]
     await Tortoise.init(config=TORTOISE_ORM)
     if not pids:
-        spids = {o.market_product_id for o in await MarketOrder.filter(market="coupang", is_test=False).exclude(stage="cancelled") if o.market_product_id}
-        pids = sorted({l.product_id for l in await MarketListing.filter(platform="coupang", deleted_at=None, market_product_id__in=list(spids))})
+        qs = MarketListing.filter(platform="coupang", deleted_at=None)
+        if not every:
+            spids = {o.market_product_id for o in await MarketOrder.filter(market="coupang", is_test=False).exclude(stage="cancelled") if o.market_product_id}
+            qs = qs.filter(market_product_id__in=list(spids))
+        pids = sorted({l.product_id for l in await qs})
     OUT.mkdir(parents=True, exist_ok=True)
-    summary = []
+    sent = _load_sent()
+    summary, n_sent, fails = [], 0, 0
     for pid in pids:
-        r = await el.full_preview(pid)
+        if str(pid) in sent:
+            continue
+        if send and n_sent >= limit:
+            print("limit reached", limit); break
+        try:
+            r = await el.full_preview(pid)
+        except Exception as e:
+            row = {"pid": pid, "skip": f"미리보기 오류 {type(e).__name__} {str(e)[:120]}"}
+            summary.append(row); print(json.dumps(row, ensure_ascii=False)); continue
         if not r.get("ok"):
             summary.append({"pid": pid, "skip": r.get("reason")}); print(pid, "skip", r.get("reason")); continue
         d, xml, name, brand, cat, probs = r["data"], r["xml"], r["name"], r["brand"], r["cat"], r["problems"]
-        notices = range(r["notices"])
         (OUT / f"{pid}.xml").write_text(xml, encoding="utf-8")
+        hard = [p for p in probs if not p.startswith(SOFT)]
         row = {"pid": pid, "name": name, "brand": brand, "cat": cat, "price": d["price"], "opts": len(d["options"]),
-               "noti": len(notices), "problems": probs}
-        if send:
+               "noti": r["notices"], "problems": probs, "blocked": hard}
+        if send and not hard:
             from services.order import elevenst_client as ec
             ec.WRITE_ENABLED = True
-            ok, msg, no = await ec.register_product(xml)
+            try:
+                ok, msg, no = await ec.register_product(xml)
+            except Exception as e:
+                ok, msg, no = False, str(e)[:300], None
             row.update({"sent": ok, "msg": msg, "prdNo": no})
+            if ok and no:
+                n_sent += 1
+                fails = 0
+                sent[str(pid)] = {"prdNo": no, "at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+                                  "price": d["price"], "name": name}
+                SENT.write_text(json.dumps(sent, ensure_ascii=False, indent=1), encoding="utf-8")
+            else:
+                fails += 1
+                if fails >= 5:
+                    summary.append(row); print(json.dumps(row, ensure_ascii=False)); print("stop: 5 fails in a row"); break
+            await asyncio.sleep(0.5)
         summary.append(row)
         print(json.dumps(row, ensure_ascii=False))
     (OUT / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    print("SENT", n_sent, "TOTAL_LEDGER", len(sent))
     await Tortoise.close_connections()
 
 
