@@ -130,6 +130,28 @@ server {
         default_type "application/json; charset=utf-8";
         return 503 '{"detail":"HQ 서버가 꺼져 있어요"}';
     }
+    # BILL BE — 이도빌(가칭) 세금계산서 서비스 시험 공개 (C:\Users\iwill\BILL\BE, 컨테이너 bill_app) — /bill/ 아래를 넘긴다 (2026-12-14).
+    #   HQ 와 같은 방식. FE(eido-bill.vercel.app)의 /api 가 여기로 rewrite. 바로빌·토스 응답을 기다려서 read 는 90초.
+    location = /bill {
+        return 301 /bill/;
+    }
+    location /bill/ {
+        resolver 127.0.0.11 valid=30s ipv6=off;
+        set $bill_upstream http://bill_app:8000;
+        rewrite ^/bill/(.*)$ /$1 break;
+        proxy_pass $bill_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 90s;
+        error_page 502 504 = @bill_down;
+    }
+    location @bill_down {
+        default_type "application/json; charset=utf-8";
+        return 503 '{"detail":"이도빌 서버가 꺼져 있어요"}';
+    }
 
     location / {
         # 'app' 은 같은 네트워크(be_default)의 MKT 컨테이너도 서비스 이름으로 갖고 있어 둘로 나뉘어 갔다 → 컨테이너 이름으로 고정.
