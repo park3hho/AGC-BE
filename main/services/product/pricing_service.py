@@ -166,6 +166,8 @@ class PricingService:
             #   원가를 위안 환산값으로 낸다: price_cny = (상품가 $ + 한국행 배송비 $) × 달러 환율 ÷ 위안 환율, 집운 운임 0 (아마존 배송비가 원가에 들어 있음).
             #   카드 환차 보정(×1.015)은 위안 상품처럼 판매가에서 한 번 (FE salePriceFor*). 묶음 판매는 없음 (아마존 배송비가 1개 기준).
             usd_fx = await ExchangeRateService.current_usd()
+            from services.pricing import us_set
+            await us_set.rule()     # 아마존 운임 규칙 (주문당 기본료, 설정 › 배송)
             cny_fx = Decimal(str(fx["cny_krw"]))
             opts = [_us_option(option_dict(o, p.category, None), o, usd_fx, cny_fx) for o in options]
             bundles = []
@@ -290,12 +292,16 @@ def _cny_cost_krw(row: dict, cny_rate: Decimal) -> Optional[int]:
 def _us_option(d: dict, o: ProductOption, usd_fx: Decimal, cny_fx: Decimal) -> dict:
     """미국 상품 옵션 — 달러 원가(상품가 + 한국행 배송비)를 위안으로 환산해 price_cny 에, 운임은 0. 달러 값은 그대로 남긴다."""
     from services.product.serializers import money_cny
-    usd = Decimal(str(o.price_usd or 0)) * (o.set_qty or 1) + Decimal(str(o.ship_usd or 0))   # 세트 수량 N · 배송비 1회 (us_set.py)
+    from services.pricing import us_set
+    usd = us_set.set_cost_usd(o.price_usd, o.ship_usd, o.set_qty)   # 세트 N × (개당 $ + 개당 운임) + 기본료 (us_set.py)
     cost_krw = usd * usd_fx
     return {
         **d,
         "currency": "USD",
         "price_usd": money_cny(o.price_usd), "ship_usd": money_cny(o.ship_usd), "set_qty": o.set_qty or 1,
+        "set_freight_usd": money_cny(us_set.set_freight_usd(o.ship_usd, o.set_qty)),
+        "amazon_option2": o.amazon_option2,
+        "over_duty_free": us_set.over_duty_free(o.price_usd, o.ship_usd, o.set_qty),   # 목록통관 면세 한도($200) 넘음 — 표시만
         "cost_krw": int(cost_krw.quantize(Decimal("1"))),
         "price_cny": money_cny(cost_krw / cny_fx) if cny_fx and usd > 0 else None,
         "shipping_cny": money_cny(Decimal("0")),

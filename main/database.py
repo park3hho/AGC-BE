@@ -18,7 +18,7 @@ TORTOISE_ORM = {
                 "models.product.competitor",    # 마켓 최저가 경쟁 확인 (2026-11-07)
                 # user — 로그인 계정 · API 키(X-API-Key). 회사 계정·API 키·기본 정보는 HQ 로 옮김 (2026-10-30, services/hq_client.py)
                 "models.user.user",
-                                        "models.shipping.address",   # 출고지·반품지 주소록 (마켓 주소 코드)
+                                        "models.shipping.address", "models.shipping.overseas",   # 해외 직배송 운임 규칙 (아마존, 2026-12-15)   # 출고지·반품지 주소록 (마켓 주소 코드)
                 "models.order.order",   # 마켓 주문 · 추적 기록(OrderEvent) · 수집 기록(OrderSyncRun)
                 "models.order.purchase",   # 타오바오 구매 · 중국 내 배송 (마켓 주문과 다대다)
                 "models.order.jiyun",   # 집운 기록 — 배송 요청 · 배송비 결제 · 출고 · 국제 운송장 · 국내 송장

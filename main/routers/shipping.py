@@ -35,3 +35,44 @@ async def list_shipping_fees(
     except Exception as e:
         logger.error(f"배송비 목록 조회 실패: {e}")
         raise HTTPException(status_code=500, detail="처리 중 오류가 발생했습니다.")
+
+
+from pydantic import BaseModel as _PB, Field as _F
+from datetime import date as _date
+from decimal import Decimal as _D
+from typing import Optional as _Opt
+
+
+class AmazonShipRuleUpdate(_PB):
+    base_usd: _Opt[_D] = _F(default=None, ge=0, le=100, max_digits=8, decimal_places=2)
+    duty_free_usd: _Opt[_D] = _F(default=None, ge=0, le=10000, max_digits=8, decimal_places=2)
+    measured_on: _Opt[_date] = None
+    evidence: _Opt[str] = _F(default=None, max_length=4000)
+
+
+def _rule_dict(r: dict) -> dict:
+    return {"key": r.get("key"), "name": r.get("name"), "base_usd": f"{_D(str(r['base_usd'])):.2f}",
+            "duty_free_usd": f"{_D(str(r['duty_free_usd'])):.2f}" if r.get("duty_free_usd") is not None else None,
+            "measured_on": str(r["measured_on"]) if r.get("measured_on") else None, "evidence": r.get("evidence"),
+            "formula": "운임 = 주문당 기본료 + 수량 × (1개 주문 배송비 − 기본료). 세트 원가 = N × (개당 $ + 개당 운임) + 기본료",
+            "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else None}
+
+
+@router.get("/amazon-rule")
+async def get_amazon_rule(auth=Depends(require_feature(Feature.RESEARCH))):
+    """아마존 글로벌(미국 → 한국) 운임 규칙 — 설정 › 배송 (2026-12-15 실측)."""
+    from services.pricing import us_set
+    return success(**_rule_dict(await us_set.rule()))
+
+
+@router.put("/amazon-rule")
+async def put_amazon_rule(body: AmazonShipRuleUpdate, auth=Depends(require_feature(Feature.RESEARCH))):
+    """기본료 · 면세 한도 · 실측일 · 근거를 고친다. 가격은 바로 바뀌지 않는다 (다음 가격 재책정 때 반영)."""
+    from tortoise import Tortoise
+    from services.pricing import us_set
+    d = body.model_dump(exclude_none=True)
+    if d:
+        sets = ", ".join(f"{k} = ${i + 1}" for i, k in enumerate(d))
+        await Tortoise.get_connection("default").execute_query(
+            f"update overseas_ship_rule set {sets}, updated_at = now() where key = ${len(d) + 1}", [*d.values(), us_set.RULE_KEY])
+    return success(**_rule_dict(await us_set.rule()))

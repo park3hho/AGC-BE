@@ -66,9 +66,10 @@ def is_us_option(source_country, price_usd) -> bool:
 
 
 def usd_cost_krw(price_usd, ship_usd, usd_fx: Decimal, set_qty=None) -> Decimal:
-    """미국 상품 원가(원) = (상품가 $ × 세트 수량 N + 한국행 배송비 $ 1회) × 달러 환율 × 카드 환차 보정 (관부가세 0, 소수 그대로).
-    세트 수량 N 은 services/pricing/us_set.py (2026-12-15) — 비면 1."""
-    return (Decimal(str(price_usd)) * (set_qty or 1) + Decimal(str(ship_usd or 0))) * usd_fx * CARD_FX_BUFFER
+    """미국 상품 원가(원) = 세트 원가 $ × 달러 환율 × 카드 환차 보정 (관부가세 0, 소수 그대로).
+    세트 원가 $ = N × (개당 $ + 개당 운임) + 주문당 기본료 — services/pricing/us_set.py (아마존 운임 실측 규칙, 2026-12-15). 호출 전 us_set.rule() 로 규칙을 읽는다."""
+    from services.pricing.us_set import set_cost_usd
+    return set_cost_usd(price_usd, ship_usd, set_qty) * usd_fx * CARD_FX_BUFFER
 
 
 def shop_price_us(cost_krw: Decimal) -> int:
@@ -89,6 +90,8 @@ def shop_price(cost_krw: Decimal) -> int:
 async def calc() -> dict:
     fx = await ExchangeRateService.current_rate()
     usd_fx = await ExchangeRateService.current_usd()
+    from services.pricing.us_set import rule as us_rule
+    await us_rule()     # 아마존 운임 규칙 (기본료)
     conn = Tortoise.get_connection("default")
     rows = await conn.execute_query_dict(
         """select p.id product_id, p.code, coalesce(p.title_ko, p.title_cn) title, p.photo_url, p.category,
@@ -169,6 +172,8 @@ async def apply() -> dict:
     from models.product.pricing import ShopSalePrice
     fx = await ExchangeRateService.current_rate()
     usd_fx = await ExchangeRateService.current_usd()
+    from services.pricing.us_set import rule as us_rule
+    await us_rule()     # 아마존 운임 규칙 (기본료)
     conn = Tortoise.get_connection("default")
     rows = await conn.execute_query_dict(
         """select distinct o.id option_id, o.product_id, o.price_cny
@@ -183,6 +188,8 @@ async def apply() -> dict:
            from public.product_option o join public.product p on p.id = o.product_id and p.deleted_at is null
            where o.deleted_at is null and p.source_country = 'US' and o.price_usd is not null and o.price_usd > 0""")
     us_ids = {r["option_id"] for r in us_rows}
+    from services.pricing.us_set import rule as us_rule, set_cost_usd
+    await us_rule()
     rows = [r for r in rows if r["option_id"] not in us_ids]
     old = {r.option_id: r for r in await ShopSalePrice.all()}
     ctx = await jiyun_estimate.load_context()
@@ -190,7 +197,7 @@ async def apply() -> dict:
     for r in us_rows:
         cost_exact = usd_cost_krw(r["price_usd"], r["ship_usd"], usd_fx, r["set_qty"])
         price = shop_price_us(cost_exact)
-        cost_usd = Decimal(str(r["price_usd"])) * (r["set_qty"] or 1) + Decimal(str(r["ship_usd"] or 0))
+        cost_usd = set_cost_usd(r["price_usd"], r["ship_usd"], r["set_qty"])
         keep.add(r["option_id"])
         cur = old.get(r["option_id"])
         vals = dict(product_id=r["product_id"], price=price, cost_cny=Decimal("0"), fx=usd_fx, score=None,

@@ -93,6 +93,7 @@ def survey_detail_dict(s, options) -> dict:
                 "price_usd": money_cny(getattr(o, "price_usd", None)),   # 미국 상품 달러 상품가 · 한국행 배송비 (2026-12-13)
                 "ship_usd": money_cny(getattr(o, "ship_usd", None)),
                 "set_qty": getattr(o, "set_qty", None),   # 미국 상품 세트 수량 N (2026-12-15)
+                "amazon_option2": getattr(o, "amazon_option2", None),   # 아마존 1개 기준 표기
                 **option_spec_dict(o),
             }
             for o in options

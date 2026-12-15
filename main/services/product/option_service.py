@@ -54,7 +54,7 @@ async def match_options(product_id: int, items: list, conn, rename: bool = False
         from services.pricing.us_set import strip_suffix
         by_key = {}
         for o in existing:
-            k = norm_key(o.option1, strip_suffix(o.option2))
+            k = norm_key(o.option1, o.amazon_option2 or strip_suffix(o.option2))
             cur = by_key.get(k)
             if cur is None or (cur.deleted_at is not None and o.deleted_at is None):
                 by_key[k] = o
@@ -81,8 +81,11 @@ async def match_options(product_id: int, items: list, conn, rename: bool = False
         else:
             changed = []
             for f in ("option1", "option2") if rename else ():
-                if is_us and f == "option2" and strip_suffix(o.option2) == strip_suffix(d.get(f)):
-                    continue      # 세트 수량 표기만 다름 — 그대로
+                if is_us and f == "option2":
+                    if (o.amazon_option2 or strip_suffix(o.option2)) != d.get(f):
+                        o.amazon_option2 = d.get(f)       # 아마존 1개 기준 표기가 바뀜 — option2 는 us_set.apply 가 세트 표기로
+                        changed.append("amazon_option2")
+                    continue
                 if getattr(o, f) != d.get(f):
                     setattr(o, f, d.get(f))
                     changed.append(f)
