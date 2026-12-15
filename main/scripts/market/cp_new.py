@@ -130,6 +130,8 @@ async def main(args):
                 it["searchTags"] = tags
             if pr["brand"] in BRAND_IDS:
                 body["brandId"] = BRAND_IDS[pr["brand"]]
+            elif pr.get("country") == "US" and pr["brand"] in US_BRAND_IDS:   # 미국 공식 브랜드 (2026-12-16)
+                body["brandId"] = US_BRAND_IDS[pr["brand"]]
             # 바코드(GTIN): 옵션에 있으면 넣고, 공식 브랜드 상품은 바코드 없는 옵션을 빼서 올린다
             keep = []
             used_bc = set()   # 같은 바코드를 쓰는 옵션(12병·15병 등)은 첫 옵션만 바코드, 나머지는 emptyBarcode (2026-11-17)
@@ -169,21 +171,10 @@ async def main(args):
                     log(f"   POST {r.get('code')} spid={r.get('data')} {msg[:160]}")
                     if r.get("code") == "SUCCESS" and r.get("data"):
                         DONE.add(key); open("/private/market/cp_done.txt", "a").write(f"{key}|{r.get('data')}\n"); break
-                    if attempt == 0 and body["brand"] and not body.get("brandId") and ("브랜드" in msg or "MPN/GTIN" in msg):
-                        log("   retry without brand"); body["brand"] = ""; continue
-                    if attempt >= 1 and "감지되었습니다" in msg and not body.get("brandId") and not body.get("_stripped"):
-                        # 쿠팡이 상품명에서 다른 철자의 등록 브랜드(웨이룽→웨이롱 등)를 감지 — 바코드 없는 브랜드 상품은 상품명에서 브랜드 말을 뺀다 (2026-12-07)
-                        words = {pr["brand"]} | set(re.findall(r"브랜드 '([^']+)'", msg)) | {"웨이룽", "웨이롱"}
-                        def _st(s):
-                            for w in words:
-                                if w: s = s.replace(w, "")
-                            return re.sub(r"\s{2,}", " ", s).strip()
-                        for k in ("sellerProductName", "displayProductName", "generalProductName"):
-                            body[k] = _st(body[k])
-                        for it in body["items"]:
-                            it["itemName"] = _st(it["itemName"])
-                        body["_stripped"] = True
-                        log(f"   retry with brand word removed: {body['displayProductName'][:60]}"); body.pop("_stripped"); continue
+                    # 2026-12-16 사용자: 브랜드 거절을 '브랜드 없이 · 상품명에서 브랜드 단어 빼고' 로 우회하지 않는다 → 등록 안 하고 목록으로
+                    if re.search(r"브랜드|MPN/GTIN|Brand", msg):
+                        open("/private/market/cp_brand_blocked.txt", "a").write(f"{key}\t{pr['brand']}\t{msg[:200]}\n")
+                        log(f"  ! {key} 브랜드·GTIN 거절 — 등록 안 함 (cp_brand_blocked.txt)")
                     break
                 except Exception as e:
                     log(f"   ERR {str(e)[:300]}"); break

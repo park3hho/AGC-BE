@@ -34,6 +34,37 @@ US_PLACES = {"outboundShippingPlaceCode": 25856554, "returnCenterCode": "1002718
              "companyContactNumber": "010-7931-7429"}
 
 
+# 미국 브랜드 → 쿠팡 brandId (2026-12-16, 쿠팡 등록 거절 메시지가 알려 준 값). 키 = 상세 정보 '브랜드 · 제조사' 의 영문 브랜드
+# 공식 브랜드(brandId)는 옵션마다 GTIN(아마존 UPC → product_option.barcode)이 있어야 등록된다. 없으면 등록하지 않고 목록으로 남긴다
+US_BRAND_IDS = {"Dr Pepper": "KR-40947", "Gatorade": "KR-69134", "Propel": "KR-70879", "Mountain Dew": "KR-69070", "OREO": "KR-50232",
+                "Oreo": "KR-50232", "Frank's RedHot": "KR-50260", "Takis": "KR-100994", "Pringles": "KR-69976", "Lotus Biscoff": "KR-69955",
+                # 12/14 상세는 브랜드를 한글로 적어 둠
+                "닥터페퍼": "KR-40947", "게토레이": "KR-69134", "프로펠": "KR-70879", "마운틴듀": "KR-69070", "오레오": "KR-50232",
+                "프랭크스 레드핫": "KR-50260", "프랭크스": "KR-50260", "타키스": "KR-100994", "프링글스": "KR-69976", "로투스": "KR-69955", "로투스 비스코프": "KR-69955"}
+_OZ = re.compile(r"\s*\(\s*[\d.]+\s*(?:fl\.?\s*)?(?:oz|lb|lbs)\s*\)", re.I)
+
+
+def _nsp(s):
+    return re.sub(r"\s+", "", (s or "")).replace("×", "x").lower()
+
+
+def cp_name(title, flavor, amts, counts, country="CN"):
+    """쿠팡 상품명 = {제품명} {규격 한 번} {맛 키워드 중복 없이} (2026-12-16 사용자: 상품명 중복 수정, 11번가 title_11st 와 같은 방식).
+    - 괄호 oz · lb 병기 제거, 제품명에 이미 있는 용량 · 개수는 다시 붙이지 않는다 (355ml x 12캔 355ml x 12캔 → 한 번)
+    - 맛 이름이 제품명에 이미 있으면 붙이지 않는다. 100자."""
+    t = re.sub(r"\s*[x×]\s*$", "", _OZ.sub("", title or "")).strip()
+    nt = _nsp(t)
+    amt_txt = "/".join(a for a in amts if _nsp(a) not in nt)
+    cnt_txt = "/".join(c for c in counts.split("/") if c and _nsp(c) not in nt)
+    spec = f"{amt_txt} x {cnt_txt}" if amt_txt and cnt_txt else (amt_txt or cnt_txt)   # 제품명에 있는 쪽은 빼고 한 번만
+    if not amt_txt and cnt_txt and re.search(r"\d(?:ml|mL|L|g|kg)\s*$", t):
+        spec = f"x {cnt_txt}"         # 제품명이 용량으로 끝나면 '3.6kg x 1개'
+    parts = [t, spec]
+    if flavor and _nsp(flavor) not in nt and _nsp(flavor) not in _nsp(spec):
+        parts.append(flavor)
+    return re.sub(r"\s{2,}", " ", " ".join(p for p in parts if p)).strip()[:100]
+
+
 def rep_url(u):
     # 쿠팡 대표이미지는 최소 500×500 — 작은 사진은 흰 여백을 더한 _sq 판을 쓴다
     if u in SMALL:
@@ -228,6 +259,10 @@ async def build_products(conn, pid):
     im["_country"] = p.get("source_country") or "CN"
     title_ko = strip_cn(p["title_ko"])
     brand = re.split(r"[\s(]", title_ko)[0]
+    if im["_country"] == "US":   # 미국 — 상세 '브랜드 · 제조사' 의 영문 브랜드 (첫 낱말 자르기는 '굿 앤 플렌티' → '굿' 처럼 틀림, 2026-12-16)
+        b = re.split(r"\s*[·/(]", im.get("브랜드 · 제조사", "") or "")[0].strip()
+        if b:
+            brand = b
     hero_sub = ((content.get("hero") or {}).get("name_sub") or "").split("·")[0].strip()
     groups = OrderedDict()
     for r in rows:
@@ -255,10 +290,10 @@ async def build_products(conn, pid):
             other = next((o for o in sorted(all_flavors, key=len, reverse=True) if o != flavor and len(o) >= 2 and o in title), None)
             if other:
                 title = title.replace(other, flavor, 1)
+        amts = list(dict.fromkeys(f"{s['amt']}{s['unit']}" for s, _, _, _ in specs))
+        pname = cp_name(title, flavor, amts, counts, im["_country"])     # 2026-12-16 상품명 중복 제거 규칙
         if flavor and flavor not in title:
             title = f"{title} {flavor}"
-        amts = list(dict.fromkeys(f"{s['amt']}{s['unit']}" for s, _, _, _ in specs))
-        pname = f"{title} {'/'.join(amts)} x {counts}"[:100]
         out.append({"pid": pid, "code": p["code"], "country": im["_country"], "flavor": flavor, "pname": pname, "title": title, "brand": brand,
                     "photo": next((x[3]["photo_url"] for x in specs if x[3]["photo_url"]), None) or p["photo_url"],
                     "files": files, "content": content, "im": im, "specs": specs,
