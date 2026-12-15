@@ -207,6 +207,8 @@ def build_notices(m, title, im, spec_text, content, food_type):
 
 async def build_products(conn, pid):
     p = (await q(conn, "select id, code, title_ko, photo_url, source_country from product where id=$1", pid))[0]
+    if (p.get("source_country") or "CN") != "CN":     # 2026-12-15: 미국 · 일본은 자사몰만 — 가격 행이 있어도 쿠팡 등록 안 함
+        log(f"  ! {p['code']} 중국 밖 상품 — 쿠팡 등록 안 함 (자사몰만)"); return []
     dp = (await q(conn, "select id, content, status from detail_page where product_id=$1", pid))[0]
     if dp["status"] != "approved":
         log(f"  ! {p['code']} not approved"); return []

@@ -82,8 +82,16 @@ async def upload_images(local_paths):
 def local(u): return "/uploads/" + u[len("/files/"):]
 
 async def build(conn, pid):
-    p = (await q(conn, "select id, code, title_ko, photo_url from product where id=$1", pid))[0]
+    p = (await q(conn, "select id, code, title_ko, photo_url, source_country from product where id=$1", pid))[0]
     if p["code"] in SKIP: return []
+    # 2026-12-15: 가격 행이 있어도 등록 대상이 아님 — 미국 · 일본은 자사몰만, 네이버 신규는 쿠팡 판매 이력 검증 상품만 (11/30 규칙)
+    if (p.get("source_country") or "CN") != "CN":
+        nlog(f"  ! {p['code']} 중국 밖 상품 — 네이버 등록 안 함 (자사몰만)"); return []
+    sold = await q(conn, """select 1 from market_order mo join market_listing ml on ml.market_product_id = mo.market_product_id
+                            and ml.platform = 'coupang' and ml.deleted_at is null
+                            where ml.product_id = $1 and mo.market = 'coupang' and not mo.is_test and mo.stage <> 'cancelled' limit 1""", pid)
+    if not sold:
+        nlog(f"  ! {p['code']} 쿠팡 판매 이력 없음 — 네이버 신규 등록 안 함 (11/30 규칙)"); return []
     dp = (await q(conn, "select id, content, status from detail_page where product_id=$1", pid))[0]
     content = dp["content"] if isinstance(dp["content"], dict) else json.loads(dp["content"])
     ex = await q(conn, "select files from detail_page_export where page_id=$1 and platform='naver' order by version desc limit 1", dp["id"])

@@ -49,6 +49,10 @@ async def main(argv):
             spids = {o.market_product_id for o in await MarketOrder.filter(market="coupang", is_test=False).exclude(stage="cancelled") if o.market_product_id}
             qs = qs.filter(market_product_id__in=list(spids))
         pids = sorted({l.product_id for l in await qs})
+    # 2026-12-15: 미국 · 일본은 자사몰만 — 11번가 가격 행이 있어도 등록 대상에서 뺀다 (대상은 쿠팡 등록 상품 기준, 가격 행으로 고르지 않음)
+    from models.product.product import Product
+    cn = set(await Product.filter(id__in=pids, deleted_at=None, source_country="CN").values_list("id", flat=True))
+    pids = [p for p in pids if p in cn]
     OUT.mkdir(parents=True, exist_ok=True)
     sent = _load_sent()
     summary, n_sent, fails = [], 0, 0
