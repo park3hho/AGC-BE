@@ -10,7 +10,6 @@ from core.pricing_config import (
     DEFAULT_FEE_RATES,
     DEFAULT_FX_MARKUP_PCT,
     DEFAULT_SHIPPING_FEE,
-    MARKET_PLATFORMS,
     Platform,
 )
 from models.product.price_survey import PriceSurvey, ProductOption
@@ -64,14 +63,17 @@ def _option_price_dict(option_id: int, op: Optional[OptionPrice], bundle_qty: in
 
 
 def _pricing_dict(platform: Platform, pr: Optional[ProductPricing], base_survey_id: Optional[int],
-                  option_ids: list[int], prices: dict[tuple[int, int], OptionPrice], current_fx: str) -> dict:
+                  option_ids: list[int], prices: dict[tuple[int, int], OptionPrice], current_fx: str,
+                  chan=None) -> dict:
     """option_prices 는 제품 옵션(options) 순서·개수와 같다 (묶음 1).
     bundle_prices 는 묶음 2 이상으로 저장된 판매가 (응답 bundles 의 일부).
     옵션 id 는 조사를 새로 해도 바뀌지 않으므로(2026-11-18) 저장된 survey_id 가 기준 조사와 달라도 판매가를 그대로 낸다.
     (FE 는 survey_id 가 다르면 "새 조사" 로 다시 저장하라고 알린다 — 원가가 바뀌었을 수 있어서.)
     fx_rate 는 저장 시점 환율(기록용). 저장 전이면 현재 환율 — 계산은 항상 응답의 fx(현재 환율)로 한다."""
     if pr is None:
-        fees = DEFAULT_FEE_RATES[platform]
+        # 저장 전 수수료 = 판매처 설정(sales_channel, 2026-12-15) → 없으면 core 기본값
+        fees = ({"platform_fee_rate": chan.platform_fee_rate, "payment_fee_rate": chan.payment_fee_rate}
+                if chan is not None else DEFAULT_FEE_RATES[platform])
         return {
             "platform": platform.value, "saved": False, "survey_id": base_survey_id,
             "fx_rate": current_fx, "fx_date": None, "fx_markup_pct": _dec(DEFAULT_FX_MARKUP_PCT, 2),
@@ -102,6 +104,8 @@ def _pricing_dict(platform: Platform, pr: Optional[ProductPricing], base_survey_
 
 async def _pricings(product_id: int, base_survey_id: Optional[int], option_ids: list[int],
                     platforms: list[Platform], current_fx: str) -> dict[str, dict]:
+    from services.product import sales_channel_service as scs
+    chans = {c.key: c for c in await scs.channels()}
     rows = await ProductPricing.filter(product_id=product_id, platform__in=platforms)
     by_platform = {Platform(r.platform): r for r in rows}
     prices_by_pricing: dict[int, dict[tuple[int, int], OptionPrice]] = {r.id: {} for r in rows}
@@ -112,7 +116,7 @@ async def _pricings(product_id: int, base_survey_id: Optional[int], option_ids: 
     for pf in platforms:
         pr = by_platform.get(pf)
         prices = prices_by_pricing[pr.id] if pr else {}
-        result[pf.value] = _pricing_dict(pf, pr, base_survey_id, option_ids, prices, current_fx)
+        result[pf.value] = _pricing_dict(pf, pr, base_survey_id, option_ids, prices, current_fx, chans.get(pf.value))
     return result
 
 
@@ -169,8 +173,25 @@ class PricingService:
             opts = [je.apply_to(option_dict(o, p.category, measured.get((o.id, 1))), ctx, o.id, 1) for o in options]
             bundles = [je.apply_to(b, ctx, b["option_id"], b["bundle_qty"])
                        for b in await _bundles(p.id, options, p.code, p.category, measured)]
+        # 원가(원) · 판매처별 판매가 제안 — 판매처 설정 산식 (2026-12-15). 새 판매처(11번가 …)는 이 값으로 시작한다
+        from services.product import sales_channel_service as scs
+        chans = await scs.channels()
+        cny_rate = Decimal(str(fx["cny_krw"]))
+        for row in [*opts, *bundles]:
+            if "cost_krw" not in row:
+                row["cost_krw"] = _cny_cost_krw(row, cny_rate)
+            row["suggested_prices"] = {c.key: scs.suggest_price(c, _channel_cost(c, row, cny_rate, p.source_country))
+                                       for c in chans if c.enabled and c.platform_fee_rate is not None}
+        if p.source_country == "US":
+            from services.pricing.shop_calc import shop_price_us, usd_cost_krw
+            for row in opts:      # 자사몰 미국 상품가 = shop_calc 과 같은 값 (달러 원가 × 환율 × 카드 보정, 소수 그대로)
+                if row.get("price_usd") and Decimal(row["price_usd"]) > 0 and "shop" in row["suggested_prices"]:
+                    row["suggested_prices"]["shop"] = shop_price_us(usd_cost_krw(row["price_usd"], row["ship_usd"], usd_fx))
         return {
             "product": product_dict(p),
+            "channels": [scs.channel_dict(c) for c in chans],
+            # 이 제품의 가격 책정 완료에 꼭 필요한 판매처 (구매 국가별 설정)
+            "required_platforms": sorted(scs.required_for(await scs.required_map(), p.source_country)),
             "survey": (
                 {"id": survey.id, "code": survey.code, "survey_date": survey.survey_date.isoformat()}
                 if survey else None
@@ -244,6 +265,26 @@ class PricingService:
         current_fx = (await ExchangeRateService.current())["cny_krw"]
         pricings = await _pricings(p.id, base.id if base else None, option_ids, [platform], current_fx)
         return pricings[platform.value]
+
+
+def _channel_cost(c, row: dict, cny_rate: Decimal, source_country: Optional[str]):
+    """판매처별 원가 — 마켓은 운임 포함 원가. 자사몰(마켓 아님)은 운임을 장바구니에서 따로 받으므로 상품 원가만 (shop_calc 과 같게).
+    미국 상품은 카드 환차 보정을 원가에 한 번 (shop_calc.usd_cost_krw) → 판매가 쪽 보정은 settings 그대로 두되 결과는 shop_price_us 와 같게."""
+    if c.is_market:
+        return row.get("cost_krw")
+    if source_country == "US":
+        return row.get("cost_krw")
+    if row.get("price_cny") is None:
+        return None
+    return Decimal(str(row["price_cny"])) * cny_rate
+
+
+def _cny_cost_krw(row: dict, cny_rate: Decimal) -> Optional[int]:
+    """중국 옵션 · 묶음 원가(원) = (위안 + 집운 운임 위안) × 현재 환율. 위안이나 운임을 모르면 None."""
+    if row.get("price_cny") is None or row.get("shipping_cny") is None:
+        return None
+    cny = Decimal(str(row["price_cny"])) + Decimal(str(row["shipping_cny"]))
+    return int((cny * cny_rate).quantize(Decimal("1")))
 
 
 def _us_option(d: dict, o: ProductOption, usd_fx: Decimal, cny_fx: Decimal) -> dict:

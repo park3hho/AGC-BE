@@ -251,6 +251,12 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
     pr = await ProductPricing.get_or_none(product_id=p.id, platform=Platform.COUPANG)
     ref = {x.option_id: x.sale_price for x in await OptionPrice.filter(pricing_id=pr.id, bundle_qty=1)} if pr else {}
     # 가정 판매가 — 중국 상품만 (위안 원가 + 집운 배송비). 미국 · 일본은 원가 식이 달라 계산 안 함
+    # 판매가 = 넘겨준 값 → 가격 책정에 저장한 11번가 판매가 → 판매처 설정(sales_channel 11st) 산식 (2026-12-15)
+    from services.product import sales_channel_service as scs
+    chan = await scs.get_channel(Platform.ELEVENST.value)
+    spr = await ProductPricing.get_or_none(product_id=p.id, platform=Platform.ELEVENST)
+    saved = {x.option_id: x.sale_price for x in await OptionPrice.filter(pricing_id=spr.id, bundle_qty=1)} if spr else {}
+    prices = {**saved, **(prices or {})} or None
     fx = Decimal(str(await ExchangeRateService.current_rate()))
     assumed, weights, costs = {}, {}, {}
     for o in opts:
@@ -258,7 +264,7 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
         weights[o.id] = sh.get("weight_g") or 0
         if p.source_country == "CN" and o.price_cny is not None and sh.get("shipping_cny") is not None:
             costs[o.id] = (Decimal(str(o.price_cny)) + Decimal(str(sh["shipping_cny"]))) * fx
-            assumed[o.id] = assumed_price(costs[o.id])
+            assumed[o.id] = scs.suggest_price(chan, costs[o.id])
     use = {o.id: (prices or {}).get(o.id) or assumed.get(o.id) for o in opts}
     use = {k: v for k, v in use.items() if v}
     if not use:
@@ -284,15 +290,15 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
     d["xml_ready_addr"] = bool(d["addr_out"] and d["addr_in"])
     verified = await verified_on_coupang(p.id)
     problems = [m for m, bad in (("쿠팡 판매 이력 없음 (11/30 규칙: 검증 상품만)", not verified),
-                                 (f"판매가 · 수수료 13% · 반품/교환비 = {ASSUMED_LABEL}값 (사용자 확정 전)", not prices),
+                                 (f"판매가 · 수수료 {chan.platform_fee_rate}% · 반품/교환비 = {ASSUMED_LABEL}값 (사용자 확정 전)", not prices),
                                  ("승인된 상세 이미지 없음", not d["detail_images"]),
                                  ("출고지 · 반품지 주소 번호 미정", not d["xml_ready_addr"]),
                                  ) if bad]
     rows = [{"option_id": o.id, "name": f"{o.option1}{' / ' + o.option2 if o.option2 else ''}", "cost": int(costs[o.id]) if o.id in costs else None,
              "price": use.get(o.id), "assumed": not (prices or {}).get(o.id), "coupang": ref.get(o.id)} for o in opts]
     return {"ok": True, "ready": not problems, "problems": problems, "category": cat_name, "data": d,
-            "pricing": {"label": ASSUMED_LABEL if not prices else "확정", "fee_rate_pct": str(ASSUMED_FEE_RATE_PCT),
-                        "payment_fee_pct": str(ASSUMED_PAYMENT_FEE_PCT), "fx": str(fx), "return_fee": fee, "exchange_fee": fee * 2,
+            "pricing": {"label": ASSUMED_LABEL if not prices else "확정", "fee_rate_pct": None if chan.platform_fee_rate is None else str(chan.platform_fee_rate),
+                        "payment_fee_pct": str(chan.payment_fee_rate), "fx": str(fx), "return_fee": fee, "exchange_fee": fee * 2,
                         "return_fee_label": ASSUMED_LABEL, "rows": rows}}
 
 

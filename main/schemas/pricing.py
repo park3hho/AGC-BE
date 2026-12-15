@@ -45,3 +45,18 @@ class BundleIn(BaseModel):
     """묶음 판매 옵션 채택 — 조사 옵션 × 묶음 수 (2 이상)."""
     option_id: int
     bundle_qty: int = Field(ge=2, le=BUNDLE_MAX_QTY)
+
+class SalesChannelUpdate(BaseModel):
+    """PUT /sales-channels/{key} — 판매처 설정 수정 (보낸 칸만). 수수료 null = 계산 꺼짐 (G마켓 · 옥션 확정 전)."""
+
+    label: Optional[str] = Field(default=None, min_length=1, max_length=30)
+    platform_fee_rate: Optional[Decimal] = Field(default=None, ge=0, lt=100, max_digits=5, decimal_places=2)
+    payment_fee_rate: Optional[Decimal] = Field(default=None, ge=0, lt=100, max_digits=5, decimal_places=2)
+    min_markup: Optional[Decimal] = Field(default=None, ge=1, le=10, max_digits=5, decimal_places=3)
+    min_profit: Optional[int] = Field(default=None, ge=0, le=1_000_000)
+    round_unit: Optional[int] = Field(default=None, ge=1, le=10_000)
+    card_fx_buffer: Optional[Decimal] = Field(default=None, ge=1, le=2, max_digits=6, decimal_places=4)
+    required: Optional[dict[str, bool]] = None          # {"CN": true, "US": false}
+    enabled: Optional[bool] = None
+    sort: Optional[int] = Field(default=None, ge=0, le=999)
+    memo: Optional[str] = Field(default=None, max_length=300)

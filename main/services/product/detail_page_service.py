@@ -22,7 +22,7 @@ from core.detail_page_config import (
     ExportPlatform,
     ReviewAction,
 )
-from core.pricing_config import MARKET_PLATFORMS, Platform
+from core.pricing_config import Platform
 from models.product.detail_page import DetailPage, DetailPageCommon, DetailPageReview
 from models.product.price_survey import ProductOption
 from models.product.pricing import ProductPricing
@@ -317,17 +317,20 @@ async def _page_dict(dp: DetailPage) -> dict:
 # ── 가격 책정 완료 제품 ──────────────────────────────────────
 
 async def _priced_product_ids() -> list[int]:
-    """디자인 대상 — 모든 판매처 판매가를 저장한 제품 (FE utils/pricing.pricingStatusOf 의 'done' 과 같은 기준) + 중국 밖 제품."""
-    need = {pf.value for pf in MARKET_PLATFORMS}     # 자사몰가는 없어도 완료
+    """디자인 대상 — 구매 국가별 필수 판매처(판매처 설정 required) 판매가를 모두 저장한 제품
+    (FE utils/pricing.pricingStatusOf 의 'done' 과 같은 기준, 2026-12-15). 중국 = 쿠팡 · 네이버, 미국 · 일본 = 자사몰.
+    필수 판매처가 하나도 없는 나라 제품은 판매가 없이도 디자인 대상 (빠뜨리면 '상세페이지 없음' 이 안 보인다, 2026-12-14)."""
+    from services.product import sales_channel_service as scs
+    rmap = await scs.required_map()
     have: dict[int, set] = {}
     for r in await ProductPricing.filter(product__deleted_at=None).values("product_id", "platform"):
         pf = r["platform"]
         have.setdefault(r["product_id"], set()).add(getattr(pf, "value", pf))
-    done = [pid for pid, pfs in have.items() if need <= pfs]
-    # 중국 밖(미국 · 일본) 제품 — 쿠팡 · 네이버 가격 책정을 하지 않으므로(2026-12-13 결정) 판매가 없이도 디자인 대상.
-    #   빠뜨리면 상세페이지가 없어도 목록에 안 떠서 '상세페이지 없음' 이 안 보인다 (2026-12-14)
-    abroad = await alive_products().exclude(source_country=DEFAULT_SOURCE_COUNTRY).values_list("id", flat=True)
-    return list(dict.fromkeys([*done, *abroad]))
+    out = []
+    for pid, country in await alive_products().values_list("id", "source_country"):
+        if scs.required_for(rmap, country) <= have.get(pid, set()):
+            out.append(pid)
+    return out
 
 
 async def _get_product(product_id: int) -> Product:

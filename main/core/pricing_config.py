@@ -10,6 +10,9 @@ class Platform(str, Enum):
     COUPANG = "coupang"
     NAVER = "naver"
     SHOP = "shop"          # 자사몰 eidofood.com (2026-10-29) — 마켓이 아니라 가격만 정한다. SHOP-BE 가 읽는다
+    ELEVENST = "11st"      # 11번가 (2026-12-15) — 판매처 설정(sales_channel)으로 수수료 · 완료 기준
+    GMARKET = "gmarket"    # G마켓 (ESM 수수료 확정 전 — 설정 꺼짐)
+    AUCTION = "auction"    # 옥션 (ESM 수수료 확정 전 — 설정 꺼짐)
 
 
 # 마켓 = 상품 등록 · 주문 수집 · "가격 책정 완료" 기준이 되는 판매처 (자사몰 제외)
@@ -91,5 +94,8 @@ DEFAULT_FEE_RATES = {
     Platform.COUPANG: {"platform_fee_rate": "11.66", "payment_fee_rate": "0"},
     Platform.NAVER: {"platform_fee_rate": "3", "payment_fee_rate": "3.63"},
     # 자사몰: 판매수수료 없음. 결제 = 네이버페이 결제형 · 카카오페이 온라인 영세 등급 약 0.9~0.96% → 1%로 어림 (2026-10-26 조회)
+    Platform.ELEVENST: {"platform_fee_rate": "13", "payment_fee_rate": "0"},   # 판매처 설정이 없을 때만 (시드와 같음)
+    Platform.GMARKET: {"platform_fee_rate": None, "payment_fee_rate": "0"},
+    Platform.AUCTION: {"platform_fee_rate": None, "payment_fee_rate": "0"},
     Platform.SHOP: {"platform_fee_rate": "0", "payment_fee_rate": "3.52"},   # KCP 일반가맹점 카드 3.2% + VAT (계약 메일 11-03, 영세 우대 1.72% 적용 전)
 }

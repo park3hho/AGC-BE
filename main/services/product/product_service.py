@@ -22,7 +22,8 @@ def alive_products():
 async def _list_extras(product_ids: list[int]) -> dict[int, dict]:
     """목록 행에 붙이는 값 — 최근 가격 조사의 옵션 수·최저가, 가격을 저장한 판매처.
     페이지에 나온 제품만 재므로 쿼리 3번으로 끝낸다 (제품마다 따로 읽지 않는다)."""
-    extras = {pid: {"latest_survey": None, "priced_platforms": [], "shipping_unknown": 0} for pid in product_ids}
+    extras = {pid: {"latest_survey": None, "priced_platforms": [], "required_platforms": [], "shipping_unknown": 0}
+              for pid in product_ids}
     if not product_ids:
         return extras
 
@@ -67,8 +68,14 @@ async def _list_extras(product_ids: list[int]) -> dict[int, dict]:
         platform = r["platform"]
         extras[r["product_id"]]["priced_platforms"].append(getattr(platform, "value", platform))
 
-    # 채택한 묶음 중 판매가가 빈 판매처 칸 수 (판매처 2곳 × 묶음) — 가격 책정 목록에서 "묶음 판매가 필요" 로 보인다
-    from core.pricing_config import MARKET_PLATFORMS
+    # 가격 책정 완료에 꼭 필요한 판매처 — 판매처 설정의 구매 국가별 필수 (2026-12-15: 미국은 자사몰만, 중국은 쿠팡 · 네이버)
+    from services.product import sales_channel_service as scs   # 순환 import 방지
+    rmap = await scs.required_map()
+    countries = {r["id"]: r["source_country"] for r in await Product.filter(id__in=product_ids).values("id", "source_country")}
+    for pid in product_ids:
+        extras[pid]["required_platforms"] = sorted(scs.required_for(rmap, countries.get(pid)))
+
+    # 채택한 묶음 중 필수 판매처 판매가가 빈 칸 수 (필수 판매처 × 묶음) — 가격 책정 목록에서 "묶음 판매가 필요" 로 보인다
     from models.product.pricing import OptionPrice, ProductBundle   # 순환 import 방지
     for pid in product_ids:
         extras[pid]["bundle_unpriced"] = 0
@@ -83,8 +90,8 @@ async def _list_extras(product_ids: list[int]) -> dict[int, dict]:
             ).values("option_id", "bundle_qty", "pricing__platform")
         }
         for a in adopted:
-            for pf in MARKET_PLATFORMS:      # 자사몰 묶음가는 세지 않는다
-                if (a["option_id"], a["bundle_qty"], pf.value) not in priced:
+            for pf in extras[a["product_id"]]["required_platforms"]:      # 선택 판매처 묶음가는 세지 않는다
+                if (a["option_id"], a["bundle_qty"], pf) not in priced:
                     extras[a["product_id"]]["bundle_unpriced"] += 1
     return extras
 
