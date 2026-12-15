@@ -176,6 +176,7 @@ async def payload(pr, rep_url_nv, detail_urls):
                        "sellerManagerCode": f"{pr['code']}-{r['oid']}" + (f"x{bq}" if bq > 1 else ""), "usable": True})
     html = "".join(f'<img src="{u}" style="width:100%;display:block" />' for u in detail_urls)
     tags = [re.sub(r"[^0-9A-Za-z가-힣]", "", t) for t in [pr["brand"], strip_cn(pr["flavor"]), "중국음료", "해외직구", "중국직구", "구매대행"]]
+    tags = us_tags(tags, pr["im"])   # 미국 상품 (2026-12-15)
     tags = [{"text": t} for t in dict.fromkeys(tags) if 1 < len(t) <= 15][:10]
     body = {"originProduct": {
         "statusType": "SALE", "saleType": "NEW", "leafCategoryId": str(cat), "name": pr["pname"],

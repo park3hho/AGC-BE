@@ -143,6 +143,7 @@ async def build_group(conn, prs, flavors, cat, guide, is_tea, dry=False, per_fla
     for t in words:
         t = re.sub(r"[^0-9A-Za-z가-힣]", "", t or "")
         if 1 < len(t) <= 15 and t not in tags and t != "레드불": tags.append(t)
+    tags = us_tags(tags, base_pr["im"])   # 미국 상품 (2026-12-15)
     pr_notice = dict(base_pr); pr_notice["specs"] = sorted(sum((d["specs"] for d in by_fl.values()), []), key=lambda x: x[3]["sale_price"])[:6]
     pr_notice["notice_title"] = title
     nt = notice(pr_notice, "")

@@ -26,7 +26,10 @@ SMALL = {u for u, _ in json.load(open("/private/market/small_imgs.json"))}
 # 미국(아마존) 상품 (2026-12-14 사용자: "미국거도 다 팔거라") — 출고지·반품지는 중국 웨이하이가 아니라 미국용을 써야 한다.
 #   쿠팡 Wing 에 미국 출고지·반품지를 등록한 뒤 값을 넣는다. 비어 있으면 연습(--dry)만 되고 실제 등록은 건너뛴다.
 #   키: outboundShippingPlaceCode · returnCenterCode · returnChargeName · returnZipCode · returnAddress · returnAddressDetail · companyContactNumber
-US_PLACES = {}
+#   2026-12-15 등록: 출고지 25856554 '아마존 미국 해외배송'(US, Amazon Export Sales 주소) · 반품지 1002718528 '붕붕'(국내 배방)
+US_PLACES = {"outboundShippingPlaceCode": 25856554, "returnCenterCode": "1002718528", "returnChargeName": "붕붕",
+             "returnZipCode": "31486", "returnAddress": "충청남도 아산시 배방읍 북수로 33", "returnAddressDetail": "한양수자인",
+             "companyContactNumber": "010-7931-7429"}
 
 
 def rep_url(u):
@@ -91,9 +94,28 @@ def spec_name(sp, total, r):
 
 
 # 원산지 = 제조사 국가 기준 (2026-12-05: 융푸 플래시브루는 일본 제조사 ハニー珈琲 → 일본). 네이버 originAreaCode 는 /v1/product-origin-areas 로 확인한 값.
-ORIGIN_NAVER_CODE = {"중국": "0200037", "일본": "0200036"}
+ORIGIN_NAVER_CODE = {"중국": "0200037", "일본": "0200036", "미국": "0204000", "멕시코": "0205007", "벨기에": "0201017"}
 def origin_code(im):
-    return ORIGIN_NAVER_CODE.get((im.get("원산지") or "중국").strip(), "0200037")
+    # 상세페이지 원산지 값 앞의 나라 이름으로 찾는다 ("멕시코 (통 라벨 표기)" 등). 못 찾으면 구매 국가 기준 (미국 상품 = 미국, 2026-12-15)
+    v = (im.get("원산지") or "").strip()
+    for k, code in ORIGIN_NAVER_CODE.items():
+        if v.startswith(k):
+            return code
+    return ORIGIN_NAVER_CODE["미국"] if im.get("_country") == "US" else "0200037"
+
+
+# 미국 상품 태그 — 중국 일반 태그를 미국용으로 바꾼다 (네이버 등록 스크립트용, 2026-12-15)
+US_TAG_MAP = {"중국음료": "미국음료", "중국직구": "미국직구", "중국과자": "미국과자", "중국간식": "미국간식", "중국식품": "미국식품",
+              "중국차": "미국차", "중국현지음료": "아마존직구", "대륙음료": "미국편의점", "대륙간식": "미국간식", "중국편의점": "미국편의점"}
+def us_tags(tags, im):
+    if im.get("_country") != "US":
+        return tags
+    out = []
+    for t in tags:
+        t = US_TAG_MAP.get(t, t)
+        if t not in out:
+            out.append(t)
+    return out
 
 
 def clean(v):
