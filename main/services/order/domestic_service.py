@@ -434,3 +434,14 @@ class DomesticService:
         order = await MarketOrder.get(id=d.order_id)
         await log_event(order, actor_of(auth), "domestic_deleted", f"국내 송장 {d.tracking_no} 기록 삭제",
                         {"domestic_id": d.id, "values": _snapshot(d)})
+
+
+async def mark_market_sent(order: MarketOrder, courier: str, tracking_no: str, market_code: str, actor: dict) -> None:
+    """마켓 발송처리 성공 — 원본 조회로 송장을 못 읽는 마켓(11번가)은 보낸 값을 마켓 송장으로 바로 남긴다 (2026-12-15)."""
+    d, _ = await _upsert(order, courier, tracking_no, "market", actor)
+    before = _snapshot(d)
+    d.market_courier, d.market_tracking_no = market_code, tracking_no
+    d.market_sent_at = d.market_sent_at or datetime.now(timezone.utc)
+    d.status = _decide_status(d, order)
+    await d.save()
+    await _log_changes(d, before, actor)

@@ -164,6 +164,18 @@ class BundleBody(BaseModel):
     key: Optional[str] = Field(default=None, max_length=30)   # 없음 = 따로 보내기 · 묶음 code(PRE_LP…) 또는 주문 코드
 
 
+class Invoice11stIn(BaseModel):
+    courier: str = Field(min_length=2, max_length=20)        # core/shipping_config.COURIERS 키 (CJGLS · EPOST · HANJIN · LOTTE · KGB)
+    tracking_no: str = Field(min_length=6, max_length=30)
+
+
+@router.post("/{order_id}/invoice-11st")
+async def invoice_11st(order_id: int, body: Invoice11stIn, auth=Depends(require_feature(Feature.ORDER))):
+    """11번가 발송처리 (2026-12-15) — 쿠팡 · 네이버는 플레이북 7절 마켓 API 그대로."""
+    from services.order.order_service import send_11st_invoice
+    return success(**await send_11st_invoice(order_id, body.courier, body.tracking_no, auth))
+
+
 @router.patch("/{order_id}/bundle")
 async def set_bundle(order_id: int, body: BundleBody, auth=Depends(require_feature(Feature.ORDER))):
     """집운 묶음 바꾸기 — 같은 고객 주문과 한 번에 / 따로 (2026-11-11)."""

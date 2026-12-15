@@ -242,6 +242,13 @@ async def apply_11st_claims(start: datetime, end: datetime, actor: dict, run) ->
             await o.save(update_fields=["claim_type", "claim_status", "claim_at", "claim_reason", "updated_at"])
             await _log_claim(o, actor, run, before, {"source": "11st_api", "list": ctype})
             changed += 1
+            try:
+                from services.ops.alerts import raise_alert
+                await raise_alert(f"claim:11st:{o.line_no}:{ctype}:{cstatus}", "claim",
+                                  f"11번가 {ctype or '클레임'} {cstatus} — {o.code}", (o.product_name or "")[:120]
+                                  + (f" · 사유 {reason}" if reason else ""), "action", [o.code], f"11st:{o.line_no}", "auto:11st")
+            except Exception:
+                logger.exception("11번가 클레임 알림 실패")
     return changed
 
 
@@ -539,6 +546,8 @@ async def upsert_line(line: dict, actor: dict, run) -> str:
     if o is None:
         o = await MarketOrder.create(market=line["market"], line_no=line["line_no"], **fields, **secret)
         await issue_code(o, actor, run)
+        if o.market == "11st":
+            await _alert_11st_new(o, line)
         try:   # 같은 고객 진행 중 주문과 집운 묶음 (2026-11-11)
             key = await assign_bundle(o)
             if key:
@@ -1310,6 +1319,13 @@ class OrderService:
             elif o.market == "11st":
                 if o.market_status != "PAID":
                     raise HTTPException(status_code=409, detail=f"11번가 상태가 결제완료가 아니라서 보낼 수 없습니다 (지금 {o.market_status}).")
+                bad = _check_11st_fields(o)
+                if bad:
+                    from services.ops.alerts import raise_alert
+                    await raise_alert(f"market_api:11st:fields:{o.line_no}", "market_api",
+                                      f"11번가 발주확인 멈춤 — 주문 응답 칸이 예상과 다름 ({o.code})", " · ".join(bad),
+                                      "blocked", [o.code], f"11st:{o.line_no}", "auto:11st")
+                    raise HTTPException(status_code=409, detail="11번가 주문 응답 칸 확인 필요 — 발주확인 멈춤: " + " · ".join(bad))
                 ord_no, _, seq = o.line_no.partition("-")
                 ok11, msg11 = await ec.confirm(ord_no, seq or "1", o.ship_unit_no)
                 res = {"result": {str(o.ship_unit_no): (ok11, msg11)}}
@@ -1387,3 +1403,74 @@ class OrderService:
         return {"last_event_id": last_id,
                 "new_orders": [pick(e) for e in evs if e.kind == "collected"],
                 "claims": [pick(e) for e in evs if e.kind == "claim"]}
+
+
+# ------------------------------------------------------------ 11번가 자동 흐름 (2026-12-15 사용자 "내가 신경 안 쓰게")
+_11ST_KEYS = ("ordNo", "ordPrdSeq", "dlvNo")
+
+
+def _check_11st_fields(o: MarketOrder) -> list[str]:
+    """발주확인에 쓰는 칸(주문번호 · 주문순번 · 배송번호)과 통관부호가 실제 응답에 있는지. 빈 목록 = 정상."""
+    raw = _raw_of_order(o)
+    bad = [f"{k} 없음" for k in _11ST_KEYS if not raw.get(k)]
+    if "-" in (o.ship_unit_no or "") and not raw.get("dlvNo"):
+        bad.append("배송번호를 못 찾아 주문번호로 대신함")
+    if not o.pccc_enc or not _dec(o.pccc_enc):
+        bad.append("통관부호 못 찾음")
+    return list(dict.fromkeys(bad))
+
+
+def _raw_of_order(o: MarketOrder) -> dict:
+    try:
+        return json.loads(_dec(o.raw_enc)) if o.raw_enc else {}
+    except Exception:
+        return {}
+
+
+async def _alert_11st_new(o: MarketOrder, line: dict) -> None:
+    """11번가 새 주문 알림 (Manager 가 먼저 본다) + 첫 실주문이면 응답 칸 이름 기록 (값은 안 남김)."""
+    try:
+        from services.ops.alerts import raise_alert
+        await raise_alert(f"order_new:11st:{o.line_no}", "order_new", f"11번가 새 주문 {o.code}",
+                          f"{(o.product_name or '')[:100]} · {o.option_name or ''} × {o.quantity} · {o.total_price or '-'}원"
+                          f" · 상태 {o.market_status}", "action", [o.code], f"11st:{o.line_no}", "auto:11st")
+        if await MarketOrder.filter(market="11st").count() == 1:
+            raw = line.get("raw") or {}
+            bad = _check_11st_fields(o)
+            await raise_alert("market_api:11st:first_order", "market_api", "11번가 첫 실주문 — 응답 칸 확인",
+                              "받은 칸: " + ", ".join(sorted(k for k in raw if not k.startswith("_")))[:1500]
+                              + ("\n문제: " + " · ".join(bad) if bad else "\n발주확인 칸 · 통관부호 모두 찾음"),
+                              "blocked" if bad else "info", [o.code], f"11st:{o.line_no}", "auto:11st")
+    except Exception:
+        logger.exception("11번가 새 주문 알림 실패")
+
+
+async def send_11st_invoice(order_id: int, courier: str, tracking_no: str, auth: dict | None) -> dict:
+    """11번가 발송처리 (배송번호 단위) → 국내 배송 기록에 마켓 송장으로 남김. courier = COURIERS 키 (CJGLS · EPOST …)."""
+    from core.shipping_config import COURIERS
+    from services.order import domestic_service as ds
+    o = await MarketOrder.get_or_none(id=order_id)
+    if not o or o.market != "11st":
+        raise HTTPException(status_code=404, detail="11번가 주문이 아닙니다.")
+    code = COURIERS.get(courier, {}).get("codes", {}).get("11번가")
+    if not code:
+        raise HTTPException(status_code=400, detail=f"11번가 택배사 코드 없음: {courier}")
+    no = "".join(ch for ch in str(tracking_no) if ch.isalnum())
+    actor = actor_of(auth)
+    try:
+        ok, msg = await ec.send_invoice(o.ship_unit_no, code, no)
+    except mc.MarketApiError as e:
+        ok, msg = False, str(e)
+    if not ok:
+        await log_event(o, actor, "market_invoice_failed", f"11번가 발송처리 실패 — {msg[:120]}", {"courier": courier, "tracking_no": no})
+        from services.ops.alerts import raise_alert
+        await raise_alert(f"market_api:11st:invoice:{o.line_no}", "market_api", f"11번가 발송처리 실패 {o.code}",
+                          f"{courier} {no} — {msg[:300]}", "action", [o.code], f"11st:{o.line_no}", "auto:11st")
+        raise HTTPException(status_code=409, detail=f"11번가 발송처리 실패: {msg[:200]}")
+    rows = await MarketOrder.filter(market="11st", ship_unit_no=o.ship_unit_no)
+    for r in rows:
+        await ds.mark_market_sent(r, courier, no, code, actor)
+        r.market_status = "SHIPPING"
+        await r.save(update_fields=["market_status", "updated_at"])
+        await log_event(r, actor, "market_invoice_sent", f"11번가 발송처리 — {courier} {no}", {"received": msg})
+    return {"ok": True, "message": msg, "orders": [r.code for r in rows]}

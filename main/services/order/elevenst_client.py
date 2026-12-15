@@ -21,7 +21,9 @@ from services.order.market_clients import MarketApiError
 KST = timezone(timedelta(hours=9))
 TIMEOUT = 30
 MAX_SPAN = timedelta(days=7) - timedelta(minutes=1)   # 기간 조회 한도 7일
-WRITE_ENABLED = os.getenv("ELEVENST_WRITE", "0") == "1"
+WRITE_ENABLED = os.getenv("ELEVENST_WRITE", "0") == "1"          # 상품 등록 · 수정 · 가격 (일괄 작업 때만 켬)
+# 주문 쓰기(발주확인 · 발송처리)는 따로 — 기본 켬 (2026-12-15 사용자 "내가 신경 안 쓰게"). 끄려면 ELEVENST_ORDER_WRITE=0
+ORDER_WRITE_ENABLED = os.getenv("ELEVENST_ORDER_WRITE", "1") == "1"
 EMPTY_TEXTS = ("조회된 결과가 없습니다", "해당 건이 없습니다", "검색된 대상이 없습니다")
 
 # 주문 목록 경로 — 상태별로 따로 조회한다. 뒤에 있을수록 나중 단계 (같은 줄이 여러 곳에 나오면 뒤엣것이 이긴다)
@@ -165,6 +167,11 @@ def _guard(what: str) -> None:
         raise MarketApiError(f"11번가 {what}은(는) 아직 꺼져 있음 (ELEVENST_WRITE=0 · 첫 실주문 확인 뒤 켬)")
 
 
+def _guard_order(what: str) -> None:
+    if not ORDER_WRITE_ENABLED:
+        raise MarketApiError(f"11번가 {what}은(는) 꺼져 있음 (ELEVENST_ORDER_WRITE=0)")
+
+
 def _result(root) -> tuple[bool, str]:
     d = _flat(root)
     code = str(d.get("result_code") or d.get("resultCode") or "")
@@ -174,7 +181,7 @@ def _result(root) -> tuple[bool, str]:
 
 async def confirm(ord_no: str, ord_prd_seq: str, dlv_no: str, add_prd_yn: str = "N", add_prd_no: str = "null") -> tuple[bool, str]:
     """발주확인 — 결제완료 → 배송준비중 (고객 즉시 취소가 막힌다)."""
-    _guard("발주확인")
+    _guard_order("발주확인")
     root = await _call("GET", f"/ordservices/reqpackaging/{ord_no}/{ord_prd_seq}/{add_prd_yn}/{add_prd_no}/{dlv_no}")
     return _result(root)
 
@@ -182,7 +189,7 @@ async def confirm(ord_no: str, ord_prd_seq: str, dlv_no: str, add_prd_yn: str = 
 async def send_invoice(dlv_no: str, courier_code: str, invoice_no: str, sent_at: datetime | None = None,
                        method: str = "01") -> tuple[bool, str]:
     """발송처리 — 배송번호(dlvNo) 단위. method 01 = 택배. courier_code = 11번가 택배사 코드."""
-    _guard("발송처리")
+    _guard_order("발송처리")
     when = (sent_at or datetime.now(KST)).astimezone(KST).strftime("%Y%m%d%H%M")
     root = await _call("GET", f"/ordservices/reqdelivery/{when}/{method}/{courier_code}/{invoice_no}/{dlv_no}")
     return _result(root)
@@ -201,4 +208,11 @@ async def update_product(prd_no: str, xml_body: str) -> tuple[bool, str]:
     """상품 수정 — PUT /prodservices/product/{prdNo}."""
     _guard("상품 수정")
     root = await _call("PUT", f"/prodservices/product/{prd_no}", xml_body.encode("euc-kr", "replace"))
+    return _result(root)
+
+
+async def update_price(prd_no: str, sel_prc: int) -> tuple[bool, str]:
+    """판매가만 수정 — GET /prodservices/product/price/{prdNo}/{selPrc} (2026-12-15). 옵션 추가금 · 상품명 · 사진은 그대로."""
+    _guard("판매가 수정")
+    root = await _call("GET", f"/prodservices/product/price/{prd_no}/{int(sel_prc)}")
     return _result(root)
