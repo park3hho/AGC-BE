@@ -186,7 +186,7 @@ class PricingService:
             from services.pricing.shop_calc import shop_price_us, usd_cost_krw
             for row in opts:      # 자사몰 미국 상품가 = shop_calc 과 같은 값 (달러 원가 × 환율 × 카드 보정, 소수 그대로)
                 if row.get("price_usd") and Decimal(row["price_usd"]) > 0 and "shop" in row["suggested_prices"]:
-                    row["suggested_prices"]["shop"] = shop_price_us(usd_cost_krw(row["price_usd"], row["ship_usd"], usd_fx))
+                    row["suggested_prices"]["shop"] = shop_price_us(usd_cost_krw(row["price_usd"], row["ship_usd"], usd_fx, row.get("set_qty")))
         return {
             "product": product_dict(p),
             "channels": [scs.channel_dict(c) for c in chans],
@@ -290,12 +290,12 @@ def _cny_cost_krw(row: dict, cny_rate: Decimal) -> Optional[int]:
 def _us_option(d: dict, o: ProductOption, usd_fx: Decimal, cny_fx: Decimal) -> dict:
     """미국 상품 옵션 — 달러 원가(상품가 + 한국행 배송비)를 위안으로 환산해 price_cny 에, 운임은 0. 달러 값은 그대로 남긴다."""
     from services.product.serializers import money_cny
-    usd = Decimal(str(o.price_usd or 0)) + Decimal(str(o.ship_usd or 0))
+    usd = Decimal(str(o.price_usd or 0)) * (o.set_qty or 1) + Decimal(str(o.ship_usd or 0))   # 세트 수량 N · 배송비 1회 (us_set.py)
     cost_krw = usd * usd_fx
     return {
         **d,
         "currency": "USD",
-        "price_usd": money_cny(o.price_usd), "ship_usd": money_cny(o.ship_usd),
+        "price_usd": money_cny(o.price_usd), "ship_usd": money_cny(o.ship_usd), "set_qty": o.set_qty or 1,
         "cost_krw": int(cost_krw.quantize(Decimal("1"))),
         "price_cny": money_cny(cost_krw / cny_fx) if cny_fx and usd > 0 else None,
         "shipping_cny": money_cny(Decimal("0")),

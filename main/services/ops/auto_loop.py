@@ -34,6 +34,8 @@ async def run_all() -> dict:
     await _job("claims", auto_claims.run_once)
     await _job("shop_digest", auto_shop_digest.run_once)
     await _job("elevenst", auto_elevenst.run_once)   # 11번가 수집 실패 · 키 만료 · 미답변 문의 · 첫 정산 (2026-12-15)
+    from services.pricing import us_set
+    await _job("us_set", us_set.apply)   # 미국 상품 세트 수량 N 빈 칸 채우기 · 옵션명/상품명 표기 (2026-12-15)
     return LAST
 
 

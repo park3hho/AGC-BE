@@ -40,6 +40,8 @@ class ProductOption(BaseModel):
     # 달러 기준 원가 (2026-12-13, 미국 상품) — price_cny 처럼 최근 조사 값을 refresh_current_prices 가 맞춘다. 미국 상품은 price_cny = 0
     price_usd = fields.DecimalField(max_digits=12, decimal_places=2, null=True)   # 상품가 ($)
     ship_usd = fields.DecimalField(max_digits=12, decimal_places=2, null=True)    # 아마존이 보여 주는 한국행 배송비 ($, 상품 1개 기준)
+    # 미국 상품 기본 판매 단위 세트 수량 N (2026-12-15, services/pricing/us_set.py) — 원가 = (price_usd × N + ship_usd) × 환율. 비면 아직 안 정함
+    set_qty = fields.SmallIntField(null=True)
     photo_url = fields.CharField(max_length=1000, null=True)      # 옵션별 사진 (예: 맛별 사진)
     barcode = fields.CharField(max_length=20, null=True)          # 바코드 (GTIN, 숫자 8~14자리) — 쿠팡 공식 브랜드 등록에 필요
     sort = fields.SmallIntField(default=0)                         # 보이는 순서 (같으면 id 순)

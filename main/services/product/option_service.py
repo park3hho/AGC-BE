@@ -50,6 +50,14 @@ async def match_options(product_id: int, items: list, conn, rename: bool = False
     out = []
     # 구매 국가가 US 인 제품은 달러 가격이 필수 (위안은 0 으로 둔다), 그 밖은 위안 가격이 필수 (2026-12-13)
     is_us = (await Product.filter(id=product_id).using_db(conn).values_list("source_country", flat=True))[0] == "US"
+    if is_us:   # 미국 상품 옵션명 끝 ' x N개' (세트 수량, us_set.py) 는 비교에서 뺀다 — 조사를 다시 저장해도 같은 옵션으로
+        from services.pricing.us_set import strip_suffix
+        by_key = {}
+        for o in existing:
+            k = norm_key(o.option1, strip_suffix(o.option2))
+            cur = by_key.get(k)
+            if cur is None or (cur.deleted_at is not None and o.deleted_at is None):
+                by_key[k] = o
     for it in items:
         d = it.model_dump()
         price = d.pop("price_cny")
@@ -60,7 +68,8 @@ async def match_options(product_id: int, items: list, conn, rename: bool = False
             price = Decimal("0")
         elif price is None:
             raise HTTPException(status_code=400, detail="옵션마다 위안 가격(price_cny)이 필요합니다.")
-        o = by_key.get(norm_key(d["option1"], d.get("option2")))
+        key = norm_key(d["option1"], strip_suffix(d.get("option2")) if is_us else d.get("option2"))
+        o = by_key.get(key)
         if o is None:
             next_sort += 1
             o = await ProductOption.create(product_id=product_id, price_cny=price, price_usd=usd, ship_usd=ship,
@@ -68,10 +77,12 @@ async def match_options(product_id: int, items: list, conn, rename: bool = False
                                            option1=d["option1"], option2=d.get("option2"),
                                            photo_url=d.get("photo_url"), barcode=d.get("barcode"),
                                            **spec_fields(d.get("option2")))   # 규격 구조 칸 자동 해석 (2026-11-22)
-            by_key[norm_key(o.option1, o.option2)] = o
+            by_key[key] = o
         else:
             changed = []
             for f in ("option1", "option2") if rename else ():
+                if is_us and f == "option2" and strip_suffix(o.option2) == strip_suffix(d.get(f)):
+                    continue      # 세트 수량 표기만 다름 — 그대로
                 if getattr(o, f) != d.get(f):
                     setattr(o, f, d.get(f))
                     changed.append(f)
@@ -89,6 +100,9 @@ async def match_options(product_id: int, items: list, conn, rename: bool = False
             if changed:
                 await o.save(using_db=conn, update_fields=[*changed, "updated_at"])
         out.append((o, price, usd, ship))
+    if is_us:      # 새 미국 옵션은 저장 때 세트 수량 N 을 정하고 옵션명 · 상품명 표기를 맞춘다 (2026-12-15)
+        from services.pricing import us_set
+        await us_set.apply(conn, [product_id])
     return out
 
 
