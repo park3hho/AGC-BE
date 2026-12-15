@@ -90,14 +90,14 @@ CNY_PER_USD = Decimal("7.1")            # 근사값 — 경고용. 정확한 통
 # tracker = 배송 조회 tracker.delivery 택배사 id (https://tracker.delivery/#/{tracker}/{송장})
 # 투데이(TODAY): 타오바오 공식 집운 한국 해운 물량의 국내 배송 — 인천 도착 뒤 99… 화물번호가 그대로 국내 송장이 된다
 #   (2026-11-03 확인, 예: OR-261029-0001 송장 994000416115). 네이버 · 쿠팡 deliveryCompanyCode 모두 TODAY
-# 11번가 dlvEtprsCd (2026-12-15) — 공개 자료 기준 값, 첫 발송처리 응답으로 확인. 투데이는 11번가 코드 미확인 (보내지 않음)
+# 11번가 dlvEtprsCd (2026-12-15) — 셀러오피스 송장 일괄등록 '택배사 코드(복사용)' 표로 확인 (Developer 2, 투데이 00121 포함)
 COURIERS = {
     "CJGLS": {"name": "CJ대한통운", "codes": {"쿠팡": "CJGLS", "네이버": "CJGLS", "11번가": "00034"}, "tracker": "kr.cjlogistics"},
     "HANJIN": {"name": "한진택배", "codes": {"쿠팡": "HANJIN", "네이버": "HANJIN", "11번가": "00011"}, "tracker": "kr.hanjin"},
     "LOTTE": {"name": "롯데택배", "codes": {"쿠팡": "HYUNDAI", "네이버": "HYUNDAI", "11번가": "00012"}, "tracker": "kr.lotte"},
     "EPOST": {"name": "우체국택배", "codes": {"쿠팡": "EPOST", "네이버": "EPOST", "11번가": "00007"}, "tracker": "kr.epost"},
     "KGB": {"name": "로젠택배", "codes": {"쿠팡": "KGB", "네이버": "KGB", "11번가": "00002"}, "tracker": "kr.logen"},
-    "TODAY": {"name": "투데이", "codes": {"쿠팡": "TODAY", "네이버": "TODAY"}, "tracker": "kr.today"},
+    "TODAY": {"name": "투데이", "codes": {"쿠팡": "TODAY", "네이버": "TODAY", "11번가": "00121"}, "tracker": "kr.today"},
 }
 
 TRANSPORTS = {"sea": "해운", "air": "항공"}
