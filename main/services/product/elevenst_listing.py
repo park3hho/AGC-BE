@@ -258,12 +258,24 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
     saved = {x.option_id: x.sale_price for x in await OptionPrice.filter(pricing_id=spr.id, bundle_qty=1)} if spr else {}
     prices = {**saved, **(prices or {})} or None
     fx = Decimal(str(await ExchangeRateService.current_rate()))
+    # 배송비 = 가격 책정 화면과 같은 집운 운임 예측 (실측 우선 → jiyun_estimate, 2026-12-15 Manager 요청). 못 구하면 옵션 용량 계산
+    from services.order.measure_service import measure_averages
+    from services.pricing import jiyun_estimate as je
+    from services.pricing.shipping_service import option_dict
+    je_ship = {}
+    if p.source_country == "CN":
+        ctx = await je.load_context()
+        measured = await measure_averages([o.id for o in opts])
+        for o in opts:
+            r = je.apply_to(option_dict(o, p.category, measured.get((o.id, 1))), ctx, o.id, 1)
+            if r.get("shipping_cny") is not None:
+                je_ship[o.id] = r["shipping_cny"]
     assumed, weights, costs = {}, {}, {}
     for o in opts:
         sh = option_shipping(o.option1, o.option2, p.category, spec=o)
         weights[o.id] = sh.get("weight_g") or 0
         if p.source_country == "CN" and o.price_cny is not None and sh.get("shipping_cny") is not None:
-            costs[o.id] = (Decimal(str(o.price_cny)) + Decimal(str(sh["shipping_cny"]))) * fx
+            costs[o.id] = (Decimal(str(o.price_cny)) + Decimal(str(je_ship.get(o.id, sh["shipping_cny"])))) * fx
             assumed[o.id] = scs.suggest_price(chan, costs[o.id])
     use = {o.id: (prices or {}).get(o.id) or assumed.get(o.id) for o in opts}
     use = {k: v for k, v in use.items() if v}
