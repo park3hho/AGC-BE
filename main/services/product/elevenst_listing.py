@@ -183,6 +183,75 @@ def _img_ok(url: str, min_side: int = 300) -> bool:
         return True
 
 
+BANNED_MARKS = ("레드불",)          # 다른 회사 상표 — 상품명에 넣지 않는다
+_SPEC_RE = re.compile(r"\d+(\.\d+)?\s*(ml|mL|ML|l|L|g|kg|KG|개입|병|캔|팩|봉|개|포|티백|통|알|입|스틱|매|박스)")
+
+
+def _num(v) -> str:
+    f = float(v)
+    return str(int(f)) if f == int(f) else f"{f:g}"
+
+
+def spec_text(o) -> str | None:
+    """옵션 규격 글자 — 500ml x 15병 · 3g x 80개입. 규격 칸(unit_amount · unit · total_count · count_word)이 없으면 None."""
+    if not getattr(o, "unit_amount", None) or not getattr(o, "unit", None):
+        return None
+    amt, unit = float(o.unit_amount), o.unit
+    if unit.lower() == "kg" and amt < 1:
+        amt, unit = amt * 1000, "g"
+    if unit == "L" and amt < 1:
+        amt, unit = amt * 1000, "ml"
+    t = f"{_num(amt)}{unit}"
+    if getattr(o, "total_count", None) and o.total_count > 1:
+        t += f" x {o.total_count}{o.count_word or '개'}"
+    return t
+
+
+def _join_specs(specs: list[str]) -> str:
+    """같은 용량이면 개수만 이어 쓴다 (500ml x 12병 15병) — 같은 낱말 반복 금지 (11번가 상품명 원칙)."""
+    by_amt: dict[str, list[str]] = {}
+    for sp in specs:
+        amt, _, cnt = sp.partition(" x ")
+        by_amt.setdefault(amt, [])
+        if cnt and cnt not in by_amt[amt]:
+            by_amt[amt].append(cnt)
+    parts = [f"{a} x {' '.join(c)}" if c else a for a, c in list(by_amt.items())[:2]]
+    return " ".join(parts)
+
+
+def _clean(s: str) -> str:
+    s = strip_cn(s or "")
+    s = re.sub(r"(?<=\d)\.(?=\d)", "DOT", s)
+    s = re.sub(r"[^0-9A-Za-z가-힣()\-+% ]", " ", s).replace("DOT", ".")      # 11번가 상품명 특수문자는 ( ) - + % 만 (소수점은 둠)
+    for b in BANNED_MARKS:
+        s = s.replace(b, " ")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def title_11st(base: str, opts: list) -> str:
+    """11번가 상품명 (2026-12-15 사용자 "제목에 500ml x 15병 같은 규격, 맛 설명") —
+    {제품명} {규격} {맛 키워드}, EUC-KR 100바이트. 규격을 먼저 넣고 남는 자리에 맛(옵션1 낱말, 중복 없이)을 채운다.
+    제품명에 이미 규격이 있으면 규격은 다시 넣지 않는다."""
+    name = _clean(re.sub(r"^\s*\[[^\]]*\]\s*", "", base or ""))
+    specs = list(dict.fromkeys(x for x in (spec_text(o) for o in opts) if x))
+    out = name
+    if specs and not _SPEC_RE.search(name):
+        out = f"{name} {_join_specs(sorted(specs))}"
+    out = cut_bytes(out, MAX_NAME)
+    have = {w.strip("()") for w in out.split()}
+    for o in opts:
+        flavor = re.sub(r"\([^)]*\)", " ", strip_cn(o.option1 or ""))     # 괄호 설명은 빼고 맛 이름만
+        for w in _clean(flavor).split():
+            w = w.strip("()")
+            if not w or w in have or len(w) < 2 or _SPEC_RE.fullmatch(w) or w[0].isdigit():
+                continue
+            cand = f"{out} {w}"
+            if len(cand.encode("euc-kr", "replace")) > MAX_NAME:
+                return out
+            out, have = cand, have | {w}
+    return out
+
+
 def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str, str, list[str]]:
     """11번가 공식 명세(상품등록, 2026-12-15 Developer 2 확인) 기준 등록 XML. 반환 (xml, 상품명, 문제 목록)."""
     probs = []
@@ -288,7 +357,7 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
                 "sku": f"{p.code}-{o.id}"} for o in opts if o.id in use]
     photos = [u if u.startswith("http") else FILES_BASE + u for u in ([p.photo_url] + list(p.photos or [])) if u]
     cat, cat_name = pick_category(p.category, p.title_ko or "")
-    d = {"name": p.title_ko or p.title_cn, "category": cat, "price": base, "options": options if len(options) > 1 else [],
+    d = {"name": title_11st(p.title_ko or p.title_cn, [o for o in opts if o.id in use]), "category": cat, "price": base, "options": options if len(options) > 1 else [],
          "images": list(dict.fromkeys(photos)), "detail_images": await _detail_images(p.id),
          "brand": getattr(p, "brand", None), "origin": {"US": "미국", "JP": "일본"}.get(p.source_country, "중국"),
          "seller_code": p.code, "addr_out": "", "addr_in": "", "ship_fee": 0, "return_fee": fee, "exchange_fee": fee * 2}
