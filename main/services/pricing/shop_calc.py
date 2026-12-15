@@ -65,11 +65,11 @@ def is_us_option(source_country, price_usd) -> bool:
     return source_country == "US" and price_usd is not None and Decimal(str(price_usd)) > 0
 
 
-def usd_cost_krw(price_usd, ship_usd, usd_fx: Decimal, set_qty=None) -> Decimal:
+def usd_cost_krw(price_usd, ship_usd, usd_fx: Decimal, set_qty=None, item_ship=None) -> Decimal:
     """미국 상품 원가(원) = 세트 원가 $ × 달러 환율 × 카드 환차 보정 (관부가세 0, 소수 그대로).
     세트 원가 $ = N × (개당 $ + 개당 운임) + 주문당 기본료 — services/pricing/us_set.py (아마존 운임 실측 규칙, 2026-12-15). 호출 전 us_set.rule() 로 규칙을 읽는다."""
     from services.pricing.us_set import set_cost_usd
-    return set_cost_usd(price_usd, ship_usd, set_qty) * usd_fx * CARD_FX_BUFFER
+    return set_cost_usd(price_usd, ship_usd, set_qty, item=item_ship) * usd_fx * CARD_FX_BUFFER
 
 
 def shop_price_us(cost_krw: Decimal) -> int:
@@ -95,7 +95,7 @@ async def calc() -> dict:
     conn = Tortoise.get_connection("default")
     rows = await conn.execute_query_dict(
         """select p.id product_id, p.code, coalesce(p.title_ko, p.title_cn) title, p.photo_url, p.category,
-                  p.source_country, o.price_usd, o.ship_usd, o.set_qty,
+                  p.source_country, o.price_usd, o.ship_usd, o.set_qty, o.item_ship_usd,
                   o.id option_id, o.option1, o.option2, o.price_cny, o.sort,
                   exists (select 1 from market_listing ml where ml.product_id = p.id and ml.deleted_at is null) on_sale
            from product p join product_option o on o.product_id = p.id and o.deleted_at is null
@@ -119,7 +119,7 @@ async def calc() -> dict:
         us = is_us_option(r["source_country"], r["price_usd"])
         cny = Decimal(str(r["price_cny"] or 0))
         if us:   # 미국 상품 — 달러 원가, 집운 계산 없음 (모듈 설명)
-            cost_exact = usd_cost_krw(r["price_usd"], r["ship_usd"], usd_fx, r["set_qty"])
+            cost_exact = usd_cost_krw(r["price_usd"], r["ship_usd"], usd_fx, r["set_qty"], r["item_ship_usd"])
             cost = cost_exact.quantize(Decimal("1"))
             price = shop_price_us(cost_exact)
         else:
@@ -184,7 +184,7 @@ async def apply() -> dict:
            where pp.platform in ('shop', 'naver') and o.price_cny is not null and o.price_cny > 0""")
     # 미국(아마존) 상품 (2026-12-13) — 위안 가격 책정(product_pricing)을 거치지 않고 달러 원가가 있는 옵션을 바로 채운다
     us_rows = await conn.execute_query_dict(
-        """select o.id option_id, o.product_id, o.price_usd, o.ship_usd, o.set_qty
+        """select o.id option_id, o.product_id, o.price_usd, o.ship_usd, o.set_qty, o.item_ship_usd
            from public.product_option o join public.product p on p.id = o.product_id and p.deleted_at is null
            where o.deleted_at is null and p.source_country = 'US' and o.price_usd is not null and o.price_usd > 0""")
     us_ids = {r["option_id"] for r in us_rows}
@@ -195,9 +195,9 @@ async def apply() -> dict:
     ctx = await jiyun_estimate.load_context()
     keep, changed, added = set(), 0, 0
     for r in us_rows:
-        cost_exact = usd_cost_krw(r["price_usd"], r["ship_usd"], usd_fx, r["set_qty"])
+        cost_exact = usd_cost_krw(r["price_usd"], r["ship_usd"], usd_fx, r["set_qty"], r["item_ship_usd"])
         price = shop_price_us(cost_exact)
-        cost_usd = set_cost_usd(r["price_usd"], r["ship_usd"], r["set_qty"])
+        cost_usd = set_cost_usd(r["price_usd"], r["ship_usd"], r["set_qty"], item=r["item_ship_usd"])
         keep.add(r["option_id"])
         cur = old.get(r["option_id"])
         vals = dict(product_id=r["product_id"], price=price, cost_cny=Decimal("0"), fx=usd_fx, score=None,

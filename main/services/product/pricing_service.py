@@ -188,7 +188,7 @@ class PricingService:
             from services.pricing.shop_calc import shop_price_us, usd_cost_krw
             for row in opts:      # 자사몰 미국 상품가 = shop_calc 과 같은 값 (달러 원가 × 환율 × 카드 보정, 소수 그대로)
                 if row.get("price_usd") and Decimal(row["price_usd"]) > 0 and "shop" in row["suggested_prices"]:
-                    row["suggested_prices"]["shop"] = shop_price_us(usd_cost_krw(row["price_usd"], row["ship_usd"], usd_fx, row.get("set_qty")))
+                    row["suggested_prices"]["shop"] = shop_price_us(usd_cost_krw(row["price_usd"], row["ship_usd"], usd_fx, row.get("set_qty"), row.get("item_ship_usd")))
         return {
             "product": product_dict(p),
             "channels": [scs.channel_dict(c) for c in chans],
@@ -293,15 +293,16 @@ def _us_option(d: dict, o: ProductOption, usd_fx: Decimal, cny_fx: Decimal) -> d
     """미국 상품 옵션 — 달러 원가(상품가 + 한국행 배송비)를 위안으로 환산해 price_cny 에, 운임은 0. 달러 값은 그대로 남긴다."""
     from services.product.serializers import money_cny
     from services.pricing import us_set
-    usd = us_set.set_cost_usd(o.price_usd, o.ship_usd, o.set_qty)   # 세트 N × (개당 $ + 개당 운임) + 기본료 (us_set.py)
+    usd = us_set.set_cost_usd(o.price_usd, o.ship_usd, o.set_qty, item=o.item_ship_usd)   # 세트 N × (개당 $ + 개당 운임) + 기본료 (us_set.py)
     cost_krw = usd * usd_fx
     return {
         **d,
         "currency": "USD",
         "price_usd": money_cny(o.price_usd), "ship_usd": money_cny(o.ship_usd), "set_qty": o.set_qty or 1,
-        "set_freight_usd": money_cny(us_set.set_freight_usd(o.ship_usd, o.set_qty)),
+        "set_freight_usd": money_cny(us_set.set_freight_usd(o.ship_usd, o.set_qty, item=o.item_ship_usd)),
+        "item_ship_usd": money_cny(o.item_ship_usd), "item_ship_src": o.item_ship_src,   # 아마존 개당 운임 · 출처 (amazon · estimate · manual)
         "amazon_option2": o.amazon_option2,
-        "over_duty_free": us_set.over_duty_free(o.price_usd, o.ship_usd, o.set_qty),   # 목록통관 면세 한도($200) 넘음 — 표시만
+        "over_duty_free": us_set.over_duty_free(o.price_usd, o.ship_usd, o.set_qty, o.item_ship_usd),   # 목록통관 면세 한도($200) 넘음 — 표시만
         "cost_krw": int(cost_krw.quantize(Decimal("1"))),
         "price_cny": money_cny(cost_krw / cny_fx) if cny_fx and usd > 0 else None,
         "shipping_cny": money_cny(Decimal("0")),

@@ -13,6 +13,8 @@ class OverseasShipRule(BaseModel):
     name = fields.CharField(max_length=60)                        # 아마존 글로벌 (미국 → 한국)
     base_usd = fields.DecimalField(max_digits=8, decimal_places=2)    # 주문 1건당 기본료 ($) — 실측 6.30
     duty_free_usd = fields.DecimalField(max_digits=8, decimal_places=2, null=True)   # 목록통관 면세 한도 ($, 미국산 200) — 넘으면 표시만
+    est_item_base_usd = fields.DecimalField(max_digits=8, decimal_places=2, null=True)   # 배송비 모를 때 개당 운임 추정 = 이 값 + 파운드당 × 무게
+    est_per_lb_usd = fields.DecimalField(max_digits=8, decimal_places=2, null=True)      # (12/16, 187개 회귀: 2.46 + 1.10/lb, 과자처럼 부피 큰 상품은 적게 나옴)
     measured_on = fields.DateField(null=True)                    # 실측일
     evidence = fields.TextField(null=True)                       # 근거 (실측 화면 · 공식 안내)
 

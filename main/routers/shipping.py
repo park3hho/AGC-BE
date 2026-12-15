@@ -46,6 +46,8 @@ from typing import Optional as _Opt
 class AmazonShipRuleUpdate(_PB):
     base_usd: _Opt[_D] = _F(default=None, ge=0, le=100, max_digits=8, decimal_places=2)
     duty_free_usd: _Opt[_D] = _F(default=None, ge=0, le=10000, max_digits=8, decimal_places=2)
+    est_item_base_usd: _Opt[_D] = _F(default=None, ge=0, le=100, max_digits=8, decimal_places=2)
+    est_per_lb_usd: _Opt[_D] = _F(default=None, ge=0, le=100, max_digits=8, decimal_places=2)
     measured_on: _Opt[_date] = None
     evidence: _Opt[str] = _F(default=None, max_length=4000)
 
@@ -54,6 +56,8 @@ def _rule_dict(r: dict) -> dict:
     return {"key": r.get("key"), "name": r.get("name"), "base_usd": f"{_D(str(r['base_usd'])):.2f}",
             "duty_free_usd": f"{_D(str(r['duty_free_usd'])):.2f}" if r.get("duty_free_usd") is not None else None,
             "measured_on": str(r["measured_on"]) if r.get("measured_on") else None, "evidence": r.get("evidence"),
+            "est_item_base_usd": f"{_D(str(r['est_item_base_usd'])):.2f}" if r.get("est_item_base_usd") is not None else None,
+            "est_per_lb_usd": f"{_D(str(r['est_per_lb_usd'])):.2f}" if r.get("est_per_lb_usd") is not None else None,
             "formula": "운임 = 주문당 기본료 + 수량 × (1개 주문 배송비 − 기본료). 세트 원가 = N × (개당 $ + 개당 운임) + 기본료",
             "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else None}
 
@@ -75,4 +79,5 @@ async def put_amazon_rule(body: AmazonShipRuleUpdate, auth=Depends(require_featu
         sets = ", ".join(f"{k} = ${i + 1}" for i, k in enumerate(d))
         await Tortoise.get_connection("default").execute_query(
             f"update overseas_ship_rule set {sets}, updated_at = now() where key = ${len(d) + 1}", [*d.values(), us_set.RULE_KEY])
+        await us_set.fill_item_ship(Tortoise.get_connection("default"))   # 기본료가 바뀌면 개당 운임 칸도 다시 맞춘다 (판매가는 다음 재책정 때)
     return success(**_rule_dict(await us_set.rule()))

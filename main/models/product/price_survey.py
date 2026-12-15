@@ -42,7 +42,10 @@ class ProductOption(BaseModel):
     ship_usd = fields.DecimalField(max_digits=12, decimal_places=2, null=True)    # 아마존이 보여 주는 한국행 배송비 ($, 상품 1개 기준)
     # 미국 상품 기본 판매 단위 세트 수량 N (2026-12-15, services/pricing/us_set.py) — 원가 = (price_usd × N + ship_usd) × 환율. 비면 아직 안 정함
     set_qty = fields.SmallIntField(null=True)
-    amazon_option2 = fields.CharField(max_length=200, null=True)   # 아마존 1개 기준 옵션 표기 (option2 는 세트 총 단위 표기, us_set.py)
+    amazon_option2 = fields.CharField(max_length=200, null=True)
+    # 아마존 개당 운임 $ (미국 상품만, 2026-12-16 사용자) — 1개 주문 배송비(ship_usd) − 주문당 기본료. 배송비가 없으면 무게 추정식으로 채운다 (us_set.apply)
+    item_ship_usd = fields.DecimalField(max_digits=8, decimal_places=2, null=True)
+    item_ship_src = fields.CharField(max_length=10, null=True)    # amazon · estimate · manual   # 아마존 1개 기준 옵션 표기 (option2 는 세트 총 단위 표기, us_set.py)
     photo_url = fields.CharField(max_length=1000, null=True)      # 옵션별 사진 (예: 맛별 사진)
     barcode = fields.CharField(max_length=20, null=True)          # 바코드 (GTIN, 숫자 8~14자리) — 쿠팡 공식 브랜드 등록에 필요
     sort = fields.SmallIntField(default=0)                         # 보이는 순서 (같으면 id 순)
