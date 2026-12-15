@@ -1,3 +1,4 @@
+import os
 import asyncio, json, re, sys, copy
 from collections import OrderedDict
 from tortoise import Tortoise
@@ -22,7 +23,8 @@ BRAND_IDS = {"미닛메이드": "KR-69232", "코카콜라": "KR-68961", "스타�
              "농부산천": "KR-69617", "오리온": "KR-68537"}
 # 냉개 바코드(EAN-13) — 확인된 것만. 공식 브랜드 상품은 쿠팡이 GTIN 을 요구한다
 GTINS = {"PR-261022-0006|과립 오렌지": "6975682480058"}
-SMALL = {u for u, _ in json.load(open("/private/market/small_imgs.json"))}
+# 500px 미만 사진 목록 — 파일이 없으면 빈 목록 (2026-12-16: 파일이 사라져 import 가 실패하던 것 보정)
+SMALL = {u for u, _ in json.load(open("/private/market/small_imgs.json"))} if os.path.exists("/private/market/small_imgs.json") else set()
 # 미국(아마존) 상품 (2026-12-14 사용자: "미국거도 다 팔거라") — 출고지·반품지는 중국 웨이하이가 아니라 미국용을 써야 한다.
 #   쿠팡 Wing 에 미국 출고지·반품지를 등록한 뒤 값을 넣는다. 비어 있으면 연습(--dry)만 되고 실제 등록은 건너뛴다.
 #   키: outboundShippingPlaceCode · returnCenterCode · returnChargeName · returnZipCode · returnAddress · returnAddressDetail · companyContactNumber
@@ -207,8 +209,9 @@ def build_notices(m, title, im, spec_text, content, food_type):
 
 async def build_products(conn, pid):
     p = (await q(conn, "select id, code, title_ko, photo_url, source_country from product where id=$1", pid))[0]
-    if (p.get("source_country") or "CN") != "CN":     # 2026-12-15: 미국 · 일본은 자사몰만 — 가격 행이 있어도 쿠팡 등록 안 함
-        log(f"  ! {p['code']} 중국 밖 상품 — 쿠팡 등록 안 함 (자사몰만)"); return []
+    # 2026-12-16 사용자: 미국 '자사몰만' 제한 해제 — 미국은 US_PLACES(출고지 25856554 · 반품지 1002718528)로 쿠팡 등록. 일본은 출고지가 없어 계속 제외
+    if (p.get("source_country") or "CN") not in ("CN", "US"):
+        log(f"  ! {p['code']} {p.get('source_country')} 상품 — 쿠팡 출고지 없음, 등록 안 함"); return []
     dp = (await q(conn, "select id, content, status from detail_page where product_id=$1", pid))[0]
     if dp["status"] != "approved":
         log(f"  ! {p['code']} not approved"); return []
