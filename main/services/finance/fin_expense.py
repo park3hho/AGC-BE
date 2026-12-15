@@ -18,7 +18,7 @@ import logging
 import os
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -175,6 +175,11 @@ async def build_rows() -> tuple[dict[str, dict], set[str]]:
         if not o.code or o.stage == "cancelled" or (o.paid_at and o.paid_at < START):
             gone.add(key)
             continue
+        if shop and _kcp_month_settled(o.paid_at or o.ordered_at):
+            # 자사몰 결제 수수료는 KCP 월 정산 루틴이 SHOP-pg-fee-YYYY-MM (확정, 세금계산서)으로 넣는다 — 그 달 건별 추정은 지운다
+            # (2026-12-15 KCP 루틴 보고: 월 확정 978원과 건별 추정 979원 ×2 가 겹쳐 최대 3번 잡힘)
+            gone.add(key)
+            continue
         raw = json.loads(_dec(o.raw_enc) or "{}")
         a = amount_of(o, raw)
         if not a or not a.get("fee"):
@@ -195,6 +200,15 @@ async def build_rows() -> tuple[dict[str, dict], set[str]]:
                 "정산 실제값" if a.get("actual") else None] if x),
         }
     return rows, gone - set(rows)
+
+
+def _kcp_month_settled(when) -> bool:
+    """그 달 KCP 정산을 월 정산 루틴이 확정해 넣었을 때 — 다음 달 15일(루틴 실행일)부터로 본다."""
+    if not when:
+        return False
+    d = when.astimezone(KST).date() if hasattr(when, "astimezone") else when
+    y, m = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
+    return datetime.now(KST).date() >= date(y, m, 15)
 
 
 # ------------------------------------------------------------ 보내기
