@@ -184,6 +184,14 @@ def _img_ok(url: str, min_side: int = 300) -> bool:
 
 
 BANNED_MARKS = ("레드불",)          # 다른 회사 상표 — 상품명에 넣지 않는다
+# 11번가 상품명 금칙어 → 바꿔 쓸 말 (2026-12-16 pid 299 '황산 우지쉐' 지명이 금칙어 [황산]으로 실패)
+ST_NAME_SUBS = {"황산": "Huangshan"}
+
+
+def st_name(s: str) -> str:
+    for k, v in ST_NAME_SUBS.items():
+        s = s.replace(k, v)
+    return s
 _SPEC_RE = re.compile(r"\d+(\.\d+)?\s*(ml|mL|ML|l|L|g|kg|KG|개입|병|캔|팩|봉|개|포|티백|통|알|입|스틱|매|박스)")
 
 
@@ -271,7 +279,7 @@ def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str,
         opts = x("optSelectYn", "Y") + x("txtColCnt", 1) + x("colTitle", "맛/구성") + x("prdExposeClfCd", "00") + "".join(items)
     imgs = "".join(x(f"prdImage0{i + 1}", u) for i, u in enumerate([u for u in d["images"] if _img_ok(u)][:4]))
     html = "".join(f'<img src="{u}" style="display:block;max-width:860px;width:100%">' for u in d["detail_images"])
-    name = cut_bytes(strip_cn(d["name"]), 100)
+    name = cut_bytes(st_name(strip_cn(d["name"])), 100)
     words = [w for w in re.sub(r"^\[[^\]]*\]\s*", "", name).split(" ") if w not in ("중국", "중국판")]
     brand_txt = euckr(brand if brand and brand.upper() != "GENERIC" else (words[0] if words else "")) or "알수없음"
     noti_items = []
@@ -284,7 +292,7 @@ def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str,
         noti_items.append("<item>" + x("code", code) + cdata("name", val[:500]) + "</item>")
     if not notices:
         probs.append("쿠팡 고시정보 없음 (상세 참조로 채움)")
-    name = cut_bytes(strip_cn(d["name"]), 100)
+    name = cut_bytes(st_name(strip_cn(d["name"])), 100)
     xml = ("<?xml version=\"1.0\" encoding=\"euc-kr\"?><Product>"
            + x("abrdBuyPlace", "D") + x("selMthdCd", "01") + x("dispCtgrNo", cat) + x("prdTypCd", "01")
            + cdata("prdNm", name) + x("brand", brand_txt)
