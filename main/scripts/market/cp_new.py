@@ -173,6 +173,13 @@ async def main(args):
                     log(f"   POST {r.get('code')} spid={r.get('data')} {msg[:160]}")
                     if r.get("code") == "SUCCESS" and r.get("data"):
                         DONE.add(key); open("/private/market/cp_done.txt", "a").write(f"{key}|{r.get('data')}\n"); break
+                    # 2026-12-16 사용자: 저가 상품은 반품비를 쿠팡 허용 상한으로 낮춰 등록 (초도반품배송비 + 반품배송비 <= 상한)
+                    mcap = re.search(r"반품배송비는 0원 ~ ([\d,]+)원", msg)
+                    if mcap and attempt < 2:
+                        cap = int(mcap.group(1).replace(",", ""))
+                        first = min(int(body.get("deliveryChargeOnReturn") or 0), cap // 2 // 100 * 100)
+                        body["deliveryChargeOnReturn"] = first; body["returnCharge"] = cap - first
+                        log(f"   반품비 상한 {cap} → 초도 {first} + 반품 {cap - first} 로 재시도"); continue
                     # 2026-12-16 사용자: 브랜드 거절을 '브랜드 없이 · 상품명에서 브랜드 단어 빼고' 로 우회하지 않는다 → 등록 안 하고 목록으로
                     if re.search(r"브랜드|MPN/GTIN|Brand", msg):
                         open("/private/market/cp_brand_blocked.txt", "a").write(f"{key}\t{pr['brand']}\t{msg[:200]}\n")
