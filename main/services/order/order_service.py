@@ -205,7 +205,7 @@ def parse_11st(it: dict) -> list[dict]:
         "ship_unit_no": str(_pick(it, "dlvNo") or f"{ord_no}-{seq}"), "market_status": status,
         "confirmed": status != "PAID", "stage": ELEVENST_STAGE.get(status, "received"),
         "ordered_at": _dt11(_pick(it, "ordDt", "ordDtm")), "paid_at": _dt11(_pick(it, "ordStlEndDt", "stlEndDt", "ordDt")),
-        "ship_due_at": _dt11(_pick(it, "dlvSndDueDt", "sndPlnDd", "dlvDueDt")),
+        "ship_due_at": _dt11(_pick(it, "dlvSndDue", "dlvSndDueDt", "sndPlnDd", "dlvDueDt")),
         "product_name": str(_pick(it, "prdNm") or "")[:300], "option_name": _pick(it, "slctPrdOptNm", "optNm"),
         "seller_code": _pick(it, "sellerPrdCd"), "market_product_id": _pick(it, "prdNo"),
         "market_option_id": _pick(it, "prdStckNo", "sellerStockCd"),
