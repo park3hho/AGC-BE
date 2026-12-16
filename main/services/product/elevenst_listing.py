@@ -134,6 +134,9 @@ def no_category(name):
 
 
 def fix_category(name, cur):
+    # 2026-12-17: 음료(ml·음료·탄산 표기)는 사탕귤·사탕수수의 '사탕' 등 과자 키워드로 옮기지 않는다
+    if re.search(r"\d+\s*ml|음료|탄산|주스|차\s", name):
+        return cur
     if re.search(r"젤리|구미|사탕|캔디|초콜릿|스키틀즈|마시멜로|토피", name):
         return CATEGORIES["candy"][0]
     if re.search(r"과자|케이크|(?<!차)파이|라탸오|칩|쿠키|크래커|스낵|비스킷|감자튀김|완두콩|오레오|웨하스|고래밥|간식|라자오쑤|랑웨이셴|포키|페조이|비스코|글리코", name):
