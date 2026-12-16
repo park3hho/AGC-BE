@@ -356,8 +356,13 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
             assumed[o.id] = scs.suggest_price(chan, costs[o.id])
     use = {o.id: (prices or {}).get(o.id) or assumed.get(o.id) for o in opts}
     use = {k: v for k, v in use.items() if v}
+    import os
+    _rng = os.environ.get("ST_PRICE_RANGE")   # 2026-12-17 사용자 지시: 옵션 판매가 3~5만원만 올림 (예: "30000,50000"). 범위 밖 옵션은 뺀다
+    if _rng:
+        _lo, _hi = (int(t) for t in _rng.split(","))
+        use = {k: v for k, v in use.items() if _lo <= v <= _hi}
     if not use:
-        return {"ok": False, "reason": "옵션 원가·판매가 계산 불가 (중국 상품만 가정 판매가 계산)"}
+        return {"ok": False, "reason": "옵션 원가·판매가 계산 불가 (중국 상품만 가정 판매가 계산)" if not _rng else "범위 안 옵션 없음"}
     heavy = any(weights.get(k, 0) > HEAVY_G for k in use)
     fee = RETURN_FEE_HEAVY if heavy else RETURN_FEE
     base = min(use.values())
