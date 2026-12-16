@@ -132,6 +132,8 @@ async def main(args):
                 body["brandId"] = BRAND_IDS[pr["brand"]]
             elif pr.get("country") == "US" and pr["brand"] in US_BRAND_IDS:   # 미국 공식 브랜드 (2026-12-16)
                 body["brandId"] = US_BRAND_IDS[pr["brand"]]
+            if body.get("brandId") in BRAND_OFFICIAL:   # brand 칸 = 쿠팡 공식 브랜드명 (12/16)
+                body["brand"] = BRAND_OFFICIAL[body["brandId"]]
             # 바코드(GTIN): 옵션에 있으면 넣고, 공식 브랜드 상품은 바코드 없는 옵션을 빼서 올린다
             keep = []
             used_bc = set()   # 같은 바코드를 쓰는 옵션(12병·15병 등)은 첫 옵션만 바코드, 나머지는 emptyBarcode (2026-11-17)
@@ -150,7 +152,7 @@ async def main(args):
                         it["barcode"] = ""; it["emptyBarcode"] = True; it["emptyBarcodeReason"] = "묶음 상품(낱개 바코드는 단품 옵션에 등록)"
                     else:
                         it["barcode"] = bc; it["emptyBarcode"] = False; it["emptyBarcodeReason"] = ""
-                if bc or not body.get("brandId"):
+                if bc or not body.get("brandId") or "--try-nobc" in args:   # 바코드 없는 중국 브랜드 상품도 brandId 로 시도 (12/16)
                     keep.append(it)
             if not keep:
                 log(f"  ! {key} skipped: brand product without barcode"); continue
