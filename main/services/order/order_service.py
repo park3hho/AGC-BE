@@ -29,7 +29,7 @@ from utils.code_gen import CODE_ISSUE_RETRIES, ORDER_CODE_PREFIX, TEST_ORDER_COD
 logger = logging.getLogger(__name__)
 KST = timezone(timedelta(hours=9))
 MARKETS = ("naver", "coupang", "shop", "11st")
-MARKET_LABEL = {"naver": "네이버", "coupang": "쿠팡", "shop": "자사몰", "11st": "11번가"}
+MARKET_LABEL = {"naver": "네이버", "coupang": "쿠팡", "shop": "자사몰", "11st": "11번가", "gmarket": "G마켓", "auction": "옥션"}
 FIRST_RANGE = timedelta(days=3)          # 처음 수집할 때 거슬러 올라갈 기간
 OVERLAP = timedelta(minutes=10)          # 지난 수집과 겹쳐 받는 구간 (빠짐 방지)
 MAX_RANGE = timedelta(days=31)
@@ -47,6 +47,8 @@ COUPANG_STAGE = {
     "FINAL_DELIVERY": "done", "NONE_TRACKING": "processing",
 }
 # 11번가 — 상태별 목록 경로로 정한 상태 (elevenst_client.ORDER_LISTS). 원래 주문상태 코드(ordPrdStat)는 원본에 남는다
+# G마켓·옥션 (ESM 주문 엑셀, 2026-12-17) — 상태는 엑셀을 받은 화면(신규주문 · 발송관리 · 배송현황)으로 정한다
+ESM_STAGE = {"PAID": "received", "CONFIRMED": "received", "SHIPPING": "processing", "DELIVERED": "done", "DECIDED": "done"}
 ELEVENST_STAGE = {"PAID": "received", "PACKAGING": "received", "SHIPPING": "processing", "DELIVERED": "done", "DECIDED": "done"}
 ELEVENST_LOOKBACK = timedelta(days=7) - timedelta(minutes=2)   # 매 수집 최근 7일을 다시 읽어 상태 변화를 따라간다 (조회 한도 7일)
 TRACKED = ("market_status", "confirmed", "stage", "quantity", "total_price", "product_name", "option_name", "ship_due_at",
@@ -371,6 +373,8 @@ def market_stage(o_or_line) -> str:
         return so.SHOP_STAGE.get(status, "received")
     if market == "11st":
         return ELEVENST_STAGE.get(status, "received")
+    if market in ("gmarket", "auction"):
+        return ESM_STAGE.get(status, "received")
     return (NAVER_STAGE if market == "naver" else COUPANG_STAGE).get(status, "received")
 
 
