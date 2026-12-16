@@ -125,10 +125,18 @@ def _enc_ok(ch):
         return False
 
 
+# 2026-12-17: 음료·과자 5개 카테고리에 맞지 않는 식품(소스·면·죽·분말·오트밀 등)은 주스로 보내지 않고 막는다
+NO_CATEGORY = re.compile(r"간장|유고|두반장|소스|장\s|국수|미펀|라면|곤약 매듭|팔보죽|분말|오트밀|시리얼|식초|조미")
+
+
+def no_category(name):
+    return bool(NO_CATEGORY.search(name or ""))
+
+
 def fix_category(name, cur):
-    if re.search(r"젤리|구미|사탕|캔디|초콜릿", name):
+    if re.search(r"젤리|구미|사탕|캔디|초콜릿|스키틀즈|마시멜로|토피", name):
         return CATEGORIES["candy"][0]
-    if re.search(r"과자|케이크|(?<!차)파이|라탸오|칩|쿠키|크래커|스낵|비스킷|감자튀김", name):
+    if re.search(r"과자|케이크|(?<!차)파이|라탸오|칩|쿠키|크래커|스낵|비스킷|감자튀김|완두콩|오레오|웨하스|고래밥|간식|라자오쑤|랑웨이셴|포키|페조이|비스코|글리코", name):
         return CATEGORIES["snack"][0]
     return cur
 
@@ -405,5 +413,7 @@ async def full_preview(product_id: int, prices: dict[int, int] | None = None) ->
     cat = fix_category(d["name"], d["category"])
     brand, notices = await coupang_info(product_id)
     xml, name, probs = build_xml(d, brand, notices, cat)
+    if no_category(d["name"]):
+        probs = probs + ["카테고리 없음: 음료·과자 외 식품 (11번가 식품 기타 카테고리 미정)"]
     return {**r, "xml": xml, "name": name, "brand": brand, "cat": cat, "notices": len(notices),
             "problems": r["problems"] + probs, "ready": r["ready"] and not probs}
