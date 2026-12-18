@@ -1,6 +1,7 @@
 """데이터베이스 맞추기 (2026-12-18) — DB 밖에 있던 등록 기록을 DB 로 옮기고, 자동으로 채울 수 있는 칸을 채운다.
 
   sync_ledgers()        11번가 · G마켓·옥션 장부 파일 → market_listing (source=ledger) · 제외 사유 → listing_block
+                        쿠팡 브랜드 · GTIN 거절 목록(cp_brand_blocked.txt) → listing_block (source=cp_brand)
   link_brands()         제품 ↔ 상표(brand_registry) 연결 — 이름이 그대로 맞는 것만
   rebuild_last_costs()  옵션별 최근 실매입가 — 구매 기록 전체에서 다시 계산
   fill_survey_links()   조사(매입 링크)의 매입처 · 판매자 빈 칸
@@ -15,7 +16,15 @@ from decimal import Decimal
 
 from tortoise import Tortoise
 
-from core.listing_requirement_config import ESM_PREP, ESM_PREPOPT, LEDGER_ESM, LEDGER_ST, LISTING_SOURCE_LEDGER
+from core.listing_requirement_config import (
+    CP_BLOCKED,
+    CP_DONE,
+    ESM_PREP,
+    ESM_PREPOPT,
+    LEDGER_ESM,
+    LEDGER_ST,
+    LISTING_SOURCE_LEDGER,
+)
 from core.pricing_config import Platform
 from models.product.listing import ListingBlock, MarketListing
 
@@ -184,14 +193,56 @@ async def _sync_blocks(pids: set[int]) -> dict:
     return {"rows": len(rows)}
 
 
+def _cp_reason(msg: str) -> str:
+    """쿠팡 거절 메시지 → 짧은 사유 (화면 '막힌 사유' 묶음용)."""
+    if "GTIN" in msg:
+        return "바코드(GTIN) 필요 · 쿠팡 거절"
+    if "Brand ID 또는 Brand Name" in msg:
+        return "브랜드 이름 · ID 불일치 · 쿠팡 거절"
+    if "브랜드 ID가 필요" in msg or "감지되었습니다" in msg:
+        return "쿠팡 브랜드 ID 필요 · 쿠팡 거절"
+    return "쿠팡 거절: " + msg.strip("[] ")[:40]
+
+
+async def _sync_cp_blocks() -> dict:
+    """쿠팡 브랜드 · GTIN 거절 목록(cp_brand_blocked.txt) → listing_block. 그 뒤 등록된 맛(cp_done.txt)은 뺀다. 맛마다 마지막 메시지."""
+    try:
+        with open(CP_BLOCKED, encoding="utf-8") as fp:
+            lines = fp.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    try:
+        with open(CP_DONE, encoding="utf-8") as fp:
+            done = {"|".join(x.split("|")[:2]) for x in fp.read().splitlines() if x.strip()}
+    except FileNotFoundError:
+        done = set()
+    last: dict[str, tuple[str, str]] = {}
+    for line in lines:
+        parts = line.split("\t")
+        if len(parts) >= 3 and parts[0] not in done:
+            last[parts[0]] = (parts[1], parts[2])
+    conn = Tortoise.get_connection("default")
+    codes = {k.split("|")[0] for k in last}
+    ids = {r["code"]: r["id"] for r in await conn.execute_query_dict(
+        "select id, code from product where code = any($1)", [list(codes)])} if codes else {}
+    seen = datetime.fromtimestamp(_mtime(CP_BLOCKED), timezone.utc) if _mtime(CP_BLOCKED) else None
+    rows = [ListingBlock(product_id=ids[k.split("|")[0]], platform=Platform.COUPANG.value, option_key=k.partition("|")[2][:60] or None,
+                         reason=_cp_reason(msg), detail=f"브랜드 {brand} · {msg.strip('[] ')}"[:500], source="cp_brand", seen_at=seen)
+            for k, (brand, msg) in last.items() if k.split("|")[0] in ids]
+    await conn.execute_query("delete from listing_block where source = 'cp_brand'")
+    if rows:
+        await ListingBlock.bulk_create(rows)
+    return {"rows": len(rows)}
+
+
 async def sync_ledgers(force: bool = False) -> dict:
     """장부 파일이 바뀌었으면(또는 force) DB 로 옮긴다. 여러 번 돌려도 같은 결과."""
-    paths = (LEDGER_ST, LEDGER_ESM, ESM_PREP, ESM_PREPOPT)
+    paths = (LEDGER_ST, LEDGER_ESM, ESM_PREP, ESM_PREPOPT, CP_BLOCKED, CP_DONE)
     now = {p: _mtime(p) for p in paths}
     if not force and _MTIMES and all(_MTIMES.get(p) == now[p] for p in paths):
         return {"changed": False}
     pids = await _product_ids()
-    res = {"changed": True, "11st": await _sync_11st(pids), "esm": await _sync_esm(pids), "blocks": await _sync_blocks(pids)}
+    res = {"changed": True, "11st": await _sync_11st(pids), "esm": await _sync_esm(pids), "blocks": await _sync_blocks(pids), "cp_blocks": await _sync_cp_blocks()}
     _MTIMES.update(now)
     logger.info(f"장부 → DB: {res}")
     return res

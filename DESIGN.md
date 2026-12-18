@@ -491,6 +491,7 @@ detail_page_common (행 1개, id=1 — S6 해외구매대행 안내 + 등록번�
   - 지금은 화면(`GET /product-db`)만 이 표를 쓴다. 등록 스크립트(`scripts/market/cp_base.py` · `nv_base.py` · `st_new.py` · `esm_bulk.py`)는 아직 자기 검사를 쓰므로 화면 판정과 어긋날 수 있다 — 스크립트가 `readiness.check()` 를 쓰게 합치는 것은 다음 단계.
   - 스크립트만 아는 사유(카테고리 매핑 · 이미지 크기 · 옵션가 범위)는 `listing_block` 에 적힌 것을 그대로 붙인다.
 - **장부는 파일이 정본, DB 는 복사본** — 11번가 · G마켓·옥션 등록 스크립트는 `/private/market/*.json` 에 쓴다. `services/product/product_db_sync.py` 가 파일이 바뀌면 `market_listing(source='ledger')` 와 `listing_block` 으로 옮긴다 (`auto_loop` 의 `product_db`, 10분). `market_listing.platform` 에 `11st` · `gmarket` 이 생겼고, G마켓·옥션은 장부가 하나라 `gmarket` 한 줄로 적는다 (옥션 번호 없음). 번호를 모르는 줄은 `sent:{key}`.
+- **요건 추가 (12-18)** — 쿠팡: 기본 옵션 판매가 2만~15만 원(우리 운영 규칙, 사용자 12/7) · 11번가: 옵션가 차이 -50%~+100% · 공통: 등록 금지 제품(치이카와 872). 11번가 · G마켓·옥션은 쿠팡 판매 이력 · 다른 몰 등록과 무관(사용자 12-18). G마켓·옥션 옵션가 2만~15만은 사용자 결정 전이라 요건에 없음. 쿠팡 브랜드 · GTIN 거절 목록은 `listing_block(source='cp_brand')`.
 - **새 테이블 `listing_block`** (`models/product/listing.py`) — 스크립트가 등록에서 뺀 사유. `product` FK (CASCADE) · `platform` · `option_key`(옵션 단위면 옵션 id) · `reason` · `detail` · `source`(esm_prep · esm_prepopt · esm_removed) · `seen_at`.
 - **추가한 칸** (모두 null 허용 · 기본값 있음 — 기존 동작 그대로)
   - `price_survey.priority`(smallint, 기본 1) · `source_platform` · `shop_name` — 차순위 매입 링크. 새 표를 만들지 않고 조사 한 건 = 매입 링크 한 곳으로 본다. '최근 조사'를 고르는 곳은 전부 `order_by("priority", "-survey_date", "-id")`.

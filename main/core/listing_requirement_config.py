@@ -22,7 +22,8 @@ CHECKS = {
     "detail": "상세페이지 승인 전",
     "export": "상세 이미지 없음",
     "price": "판매가 없음",
-    "price_band": "판매가 범위 밖",
+    "price_band": "운영 규칙(쿠팡 2만~15만 원) 밖",
+    "option_spread": "옵션가 차이 범위 밖 (-50%~+100% · 옵션 분리 필요)",
     "coupang_listed": "쿠팡 미등록",
     "coupang_sold": "쿠팡 판매 이력 없음",
     "st_listed": "11번가 미등록",
@@ -37,14 +38,15 @@ CHECKS = {
 #   countries  이 판매처에 올리는 구매 국가 (아니면 '대상 아님' — 막힘으로 세지 않는다)
 #   export     상세 이미지를 어느 판매처용 내보내기에서 가져오나 (detail_page_export.platform)
 #   price      판매가를 어느 판매처 가격에서 가져오나 (product_pricing.platform)
-#   price_band 옵션 판매가 허용 범위 (원) — 옵션이 2개 이상인 제품에서 범위 안 옵션이 하나도 없으면 막힘 (옵션 1개는 안 본다)
+#   price_band 기본 옵션(가장 싼 낱개 옵션) 판매가 허용 범위 (원) — 우리 운영 규칙 (사용자 12/7: 쿠팡 기본 옵션 2만 원 이상 · 15만 원 초과 제외)
 #   needs      꼭 있어야 하는 것 (하나라도 빠지면 등록 불가)
 #   needs_by_country  구매 국가에 따라 더 필요한 것 ('*' = 그 밖의 국가)
 #   soft       빠져도 올라가지만 알려 주는 것
 REQUIREMENTS = {
     "coupang": {
         "countries": ("CN", "US"), "export": "coupang", "price": "coupang",
-        "needs": ("title", "photo", "detail", "export", "price"),
+        "price_band": (20000, 150000),
+        "needs": ("title", "photo", "detail", "export", "price", "price_band"),
         "soft": ("brand_coupang",),
     },
     "naver": {       # 2026-11-30 사용자 규칙: 쿠팡에서 실제로 팔린 상품만 네이버에 올린다
@@ -54,12 +56,13 @@ REQUIREMENTS = {
     },
     "11st": {        # 상세는 네이버용 이미지. 2026-12-18 사용자 "11번가 지마켓 옥션은 쿠팡에 판매 이력 없어도 올려도됨" — 다른 몰 등록에 묶지 않는다
         "countries": ("CN",), "export": "naver", "price": "11st",
-        "needs": ("title", "photo", "detail", "export", "price"),
+        "needs": ("title", "photo", "detail", "export", "price", "option_spread"),   # 옵션 추가금 -50%~+100% (11번가 규칙, elevenst_listing.build_xml)
         "soft": (),
     },
-    "esm": {         # 가격 = 11번가 판매가 · 옵션가 2만~15만만 (esm_bulk.py). 2026-12-18 사용자: 11번가 · 쿠팡 등록 여부와 무관
-        "countries": ("CN",), "export": "naver", "price": "11st", "price_band": (20000, 150000),
-        "needs": ("title", "photo", "detail", "export", "price", "price_band"),
+    "esm": {         # 가격 = 11번가 판매가. 2026-12-18 사용자: 11번가 · 쿠팡 등록 여부와 무관
+        #   옵션가 2만~15만 제외는 Manager2 판단(사용자 결정 아님, 12-18)이라 요건에 넣지 않는다 — 스크립트가 뺀 사유는 listing_block 으로 보인다
+        "countries": ("CN",), "export": "naver", "price": "11st",
+        "needs": ("title", "photo", "detail", "export", "price"),
         "soft": (),
     },
     "shop": {        # 자사몰 — 노출 조건은 SHOP/BE/main/services/catalog.py _ON_SALE 과 같게 둔다 (2026-12-18 대조)
@@ -106,9 +109,14 @@ MATERIALS = {
     "measure": "실측 무게·크기",
 }
 
+# 등록 금지 제품 (마켓 전부, 자사몰 제외) — {제품 id: 사유}
+EXCLUDED_PRODUCTS = {872: "등록 금지 상품 (치이카와 캐릭터)"}
+
 # 장부 파일 (등록 스크립트가 쓰는 곳) — services/product/product_db_sync.py 가 DB 로 옮긴다
 LEDGER_ST = "/private/market/st_sent.json"          # 11번가 {제품 id: {prdNo, at, price, name}}
 LEDGER_ESM = "/private/market/esm_sent.json"        # G마켓·옥션 {'제품 id' | '제품 id:옵션 id': {batch, name, at, g_no?, removed?}}
 ESM_PREP = "/private/market/esm/prep.json"          # {rows, excluded:[{pid, reason}]}
 ESM_PREPOPT = "/private/market/esm/prepopt.json"    # {rows, excluded:[{pid, key, reason, price}]}
+CP_BLOCKED = "/private/market/cp_brand_blocked.txt"  # 쿠팡 브랜드 · GTIN 거절 {code|맛}\t브랜드\t메시지 (cp_new.py)
+CP_DONE = "/private/market/cp_done.txt"             # 쿠팡 등록 완료 {code|맛|spid}
 LISTING_SOURCE_LEDGER = "ledger"                    # market_listing.source — 장부에서 옮긴 줄

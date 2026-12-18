@@ -13,6 +13,7 @@ from tortoise import Tortoise
 from core.listing_requirement_config import (
     CHANNELS,
     CHECKS,
+    EXCLUDED_PRODUCTS,
     LIVE_STATUSES,
     NOTICE_EMPTY,
     NOTICE_LABELS,
@@ -198,7 +199,9 @@ def evaluate(channel_key: str, f: dict) -> dict:
         "detail": f["detail_status"] == "approved",
         "export": bool(req["export"]) and req["export"] in f["exports"],
         "price": bool(price),
-        "price_band": bool(price and (price.get("in_band") or f["options"] <= 1)),   # 범위는 옵션을 나눠 올릴 때만 본다 (esm_bulk prep_opt)
+        "price_band": bool(price and price.get("min") is not None
+                           and req.get("price_band", (0, 0))[0] <= price["min"] <= req.get("price_band", (0, 0))[1]),   # 기본 옵션 = 가장 싼 낱개 옵션
+        "option_spread": bool(price and price.get("min") and (price.get("max") or 0) <= price["min"] * 2),   # 옵션 추가금 +100% 까지 (기본가 = 최저가라 -50% 는 늘 맞음)
         "coupang_listed": bool(f["listings"].get("coupang")),
         "coupang_sold": f["coupang_sold"],
         "st_listed": bool(f["listings"].get("11st")),
@@ -208,8 +211,10 @@ def evaluate(channel_key: str, f: dict) -> dict:
     }
     extra = req.get("needs_by_country") or {}
     country = f["source_country"] or "CN"
+    if channel_key != "shop" and f["id"] in EXCLUDED_PRODUCTS:
+        reasons.append(EXCLUDED_PRODUCTS[f["id"]])
     for k in (*req["needs"], *extra.get(country, extra.get("*", ()))):
-        if k == "price_band" and not have["price"]:
+        if k in ("price_band", "option_spread") and not have["price"]:
             continue                      # 판매가가 없으면 '판매가 없음' 하나만
         if not have[k]:
             reasons.append(CHECKS[k])

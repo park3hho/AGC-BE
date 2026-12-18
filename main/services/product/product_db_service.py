@@ -3,7 +3,7 @@
 from fastapi import HTTPException
 from tortoise import Tortoise
 
-from core.listing_requirement_config import CHANNELS, MATERIALS, STATES
+from core.listing_requirement_config import CHANNELS, CHECKS, MATERIALS, REQUIREMENTS, STATES
 from services.product import readiness
 
 
@@ -74,6 +74,25 @@ def _item(f: dict, full: bool = False) -> dict:
     }
 
 
+_SCRIPT_ONLY = {   # 스크립트만 아는 요건 — 계산 대신 스크립트가 남긴 제외 사유(listing_block)로 보인다
+    "coupang": ("카테고리 필수 속성 (수량 · 개당 중량/용량 · 선물세트 구성품)", "공식 브랜드 = 브랜드 ID + 바코드(GTIN)", "대표 사진 500px 이상"),
+    "11st": ("카테고리 (음료 · 과자 외 식품 미정)", "출고지 · 반품지 주소 번호"),
+    "esm": ("카테고리 매핑", "대표 사진 600px 이상 · 2MB 이하", "음식 카테고리 옵션 = 옵션마다 개별 상품"),
+}
+
+
+def _definition(key: str) -> dict:
+    """판매처 등록 요건 정의 — 화면 '등록 요건' 목록. needs = 계산하는 요건(사유 글), script = 스크립트 판정 요건."""
+    req = REQUIREMENTS[key]
+    extra = [CHECKS[k] for ks in (req.get("needs_by_country") or {}).values() for k in ks]
+    return {
+        "countries": list(req["countries"]),
+        "needs": [CHECKS[k] for k in req["needs"]] + extra,
+        "soft": [CHECKS[k] for k in req["soft"]],
+        "script": list(_SCRIPT_ONLY.get(key, ())),
+    }
+
+
 class ProductDbService:
     @staticmethod
     async def overview() -> dict:
@@ -87,7 +106,7 @@ class ProductDbService:
         }
         return {
             "items": items, "counts": counts,
-            "channels": [{"key": c["key"], "label": c["label"]} for c in CHANNELS],
+            "channels": [{"key": c["key"], "label": c["label"], **_definition(c["key"])} for c in CHANNELS],
             "materials": [{"key": k, "label": v} for k, v in MATERIALS.items()],
             "states": [{"key": k, "label": v} for k, v in STATES.items()],
         }
