@@ -126,7 +126,7 @@ def _enc_ok(ch):
 
 
 # 2026-12-17: 음료·과자 5개 카테고리에 맞지 않는 식품(소스·면·죽·분말·오트밀 등)은 주스로 보내지 않고 막는다
-NO_CATEGORY = re.compile(r"간장|유고|두반장|소스|국수|미펀|라면|곤약 매듭|팔보죽|분말|오트밀|시리얼|식초(?!\s*음료)|조미")
+NO_CATEGORY = re.compile(r"간장|유고|두반장|소스|국수|미펀|라면|곤약 매듭|팔보죽|분말|오트밀|시리얼|식초(?!\s*음료)|조미|훠궈|오일|당면|면피|건면|두부간|두부피 롤|채식 스테이크|흑설탕|후리가케")
 
 
 def no_category(name):
@@ -135,11 +135,11 @@ def no_category(name):
 
 def fix_category(name, cur):
     # 2026-12-17: 음료(ml·음료·탄산 표기)는 사탕귤·사탕수수의 '사탕' 등 과자 키워드로 옮기지 않는다
-    if re.search(r"\d+\s*ml|음료|탄산|주스|차\s", name):
+    if re.search(r"\d+\s*ml|음료|탄산|주스", name):
         return cur
-    if re.search(r"젤리|구미|사탕|캔디|초콜릿|스키틀즈|마시멜로|토피", name):
+    if re.search(r"젤리|구미|사탕|캔디|초콜릿|스키틀즈|마시멜로|토피|(?<![가-힣])껌", name):
         return CATEGORIES["candy"][0]
-    if re.search(r"과자|케이크|(?<!차)파이|라탸오|칩|쿠키|크래커|스낵|비스킷|감자튀김|완두콩|오레오|웨하스|고래밥|간식|라자오쑤|랑웨이셴|포키|페조이|비스코|글리코", name):
+    if re.search(r"과자|케이크|(?<!차)파이|라탸오|칩|쿠키|크래커|스낵|비스킷|감자튀김|완두콩|오레오|웨하스|고래밥|간식|라자오쑤|랑웨이셴|포키|페조이|비스코|글리코|사치마|에그롤|찹쌀떡|페이스트리|콩떡|말랭이|매실|과일롤|산사 롤", name):
         return CATEGORIES["snack"][0]
     return cur
 
@@ -394,8 +394,8 @@ async def preview(product_id: int, prices: dict[int, int] | None = None) -> dict
         pass
     d["xml_ready_addr"] = bool(d["addr_out"] and d["addr_in"])
     verified = await verified_on_coupang(p.id)
-    problems = [m for m, bad in (("쿠팡 판매 이력 없음 (11/30 규칙: 검증 상품만)", not verified),
-                                 (f"판매가 · 수수료 {chan.platform_fee_rate}% · 반품/교환비 = {ASSUMED_LABEL}값 (사용자 확정 전)", not prices),
+    # 2026-12-18 사용자: 쿠팡 판매 이력 조건은 네이버만 — 11번가는 문제 항목에서 뺌
+    problems = [m for m, bad in ((f"판매가 · 수수료 {chan.platform_fee_rate}% · 반품/교환비 = {ASSUMED_LABEL}값 (사용자 확정 전)", not prices),
                                  ("승인된 상세 이미지 없음", not d["detail_images"]),
                                  ("출고지 · 반품지 주소 번호 미정", not d["xml_ready_addr"]),
                                  ) if bad]

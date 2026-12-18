@@ -49,6 +49,9 @@ async def main(argv):
             spids = {o.market_product_id for o in await MarketOrder.filter(market="coupang", is_test=False).exclude(stage="cancelled") if o.market_product_id}
             qs = qs.filter(market_product_id__in=list(spids))
         pids = sorted({l.product_id for l in await qs})
+        if "--coupang-only" not in argv:   # 2026-12-18 사용자: "검증 상품만" 규칙은 네이버만 — 11번가는 쿠팡 등록 여부와 무관하게 상세 승인된 상품 전부
+            from models.product.detail_page import DetailPage
+            pids = sorted(set(pids) | set(await DetailPage.filter(status="approved").values_list("product_id", flat=True)))
     # 2026-12-15: 미국 · 일본은 자사몰만 — 11번가 가격 행이 있어도 등록 대상에서 뺀다 (대상은 쿠팡 등록 상품 기준, 가격 행으로 고르지 않음)
     from models.product.product import Product
     cn = set(await Product.filter(id__in=pids, deleted_at=None, source_country="CN").values_list("id", flat=True))
