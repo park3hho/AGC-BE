@@ -94,7 +94,7 @@ NOTI = [("176317774", "제품명"), ("23757000", "식품의 유형"), ("17640044
         ("176398001", "제조연월일"), ("42155152", "포장단위별"), ("23757245", "원재료명"), ("23757095", "영양성분"),
         ("23757260", "유전자변형"), ("176312674", "소비자안전"), ("42154823", "수입식품"), ("23756754", "전화번호")]
 AS_DETAIL = "해외구매대행 상품으로 국내 제조사 A/S 대상이 아닙니다. 상품 이상은 11번가 상품 Q&A로 남겨 주세요."
-RTN_DETAIL = ("해외구매대행 상품으로 중국 현지에서 구매 후 해운으로 배송됩니다. "
+RTN_DETAIL = ("해외구매대행 상품으로 {where} 현지에서 구매 후 {ship}으로 배송됩니다. "
               "단순 변심 반품은 수령 후 7일 이내 가능하며 반품 배송비 {rtn:,}원(교환 왕복 {exch:,}원)이 부과됩니다. "
               "상품 하자·오배송은 판매자가 배송비를 부담합니다. 반품 전 11번가 상품 Q&A로 먼저 문의해 주세요.")
 
@@ -126,7 +126,7 @@ def _enc_ok(ch):
 
 
 # 2026-12-17: 음료·과자 5개 카테고리에 맞지 않는 식품(소스·면·죽·분말·오트밀 등)은 주스로 보내지 않고 막는다
-NO_CATEGORY = re.compile(r"간장|유고|두반장|소스|국수|미펀|라면|곤약 매듭|팔보죽|분말|오트밀|시리얼|식초(?!\s*음료)|조미|훠궈|오일|당면|면피|건면|두부간|두부피 롤|채식 스테이크|흑설탕|후리가케")
+NO_CATEGORY = re.compile(r"간장|유고|두반장|소스|국수|미펀|라면|곤약 매듭|팔보죽|분말|오트밀|시리얼|식초(?!\s*음료)|조미|훠궈|오일(?!.*칩)|당면|면피|건면|두부간|두부피 롤|채식 스테이크|흑설탕|후리가케|라멘|우동")
 
 
 def no_category(name):
@@ -137,9 +137,9 @@ def fix_category(name, cur):
     # 2026-12-17: 음료(ml·음료·탄산 표기)는 사탕귤·사탕수수의 '사탕' 등 과자 키워드로 옮기지 않는다
     if re.search(r"\d+\s*ml|음료|탄산|주스", name):
         return cur
-    if re.search(r"젤리|구미|사탕|캔디|초콜릿|스키틀즈|마시멜로|토피|(?<![가-힣])껌", name):
+    if re.search(r"젤리|구미|사탕|캔디|초콜릿|스키틀즈|마시멜로|토피|(?<![가-힣])껌|롤리팝|감초|과일 롤|과일 스트립|프루트 크런치", name):
         return CATEGORIES["candy"][0]
-    if re.search(r"과자|케이크|(?<!차)파이|라탸오|칩|쿠키|크래커|스낵|비스킷|감자튀김|완두콩|오레오|웨하스|고래밥|간식|라자오쑤|랑웨이셴|포키|페조이|비스코|글리코|사치마|에그롤|찹쌀떡|페이스트리|콩떡|말랭이|매실|과일롤|산사 롤", name):
+    if re.search(r"과자|케이크|(?<!차)파이|라탸오|칩|쿠키|크래커|스낵|비스킷|감자튀김|완두콩|오레오|웨하스|고래밥|간식|라자오쑤|랑웨이셴|포키|페조이|비스코|글리코|사치마|에그롤|찹쌀떡|페이스트리|콩떡|말랭이|매실|과일롤|산사 롤|팝콘|라이스 케이크", name):
         return CATEGORIES["snack"][0]
     return cur
 
@@ -299,7 +299,7 @@ def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str,
         if key == "제품명":
             val = name
         if key == "생산자 및 소재지" and not re.search(r"[가-힣A-Za-z]{2}", val.replace("중국", "")):
-            val = f"{brand_txt} 제조사 / 중국"
+            val = f"{brand_txt} 제조사 / {d['origin']}"
         noti_items.append("<item>" + x("code", code) + cdata("name", val[:500]) + "</item>")
     if not notices:
         probs.append("쿠팡 고시정보 없음 (상세 참조로 채움)")
@@ -315,7 +315,7 @@ def build_xml(d: dict, brand: str | None, notices: dict, cat: int) -> tuple[str,
            + x("dlvCstPayTypCd", "03") + x("jejuDlvCst", 0) + x("islandDlvCst", 0)
            + x("addrSeqOut", d["addr_out"]) + x("outsideYnOut", "Y") + x("addrSeqIn", d["addr_in"]) + x("outsideYnIn", "Y")
            + x("rtngdDlvCst", d["return_fee"]) + x("exchDlvCst", d["exchange_fee"])
-           + cdata("asDetail", AS_DETAIL) + cdata("rtngExchDetail", RTN_DETAIL.format(rtn=d["return_fee"], exch=d["exchange_fee"]))
+           + cdata("asDetail", AS_DETAIL) + cdata("rtngExchDetail", RTN_DETAIL.format(rtn=d["return_fee"], exch=d["exchange_fee"], where=d["origin"], ship="해운" if d["origin"] == "중국" else "국제 배송"))
            + x("dlvClf", "02")
            + "<ProductNotification>" + x("type", NOTI_TYPE) + "".join(noti_items) + "</ProductNotification>"
            + x("prcCmpExpYn", "Y") + "</Product>")
