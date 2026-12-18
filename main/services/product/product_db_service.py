@@ -61,7 +61,7 @@ def _item(f: dict, full: bool = False) -> dict:
         "id": f["id"], "code": f["code"], "title_ko": f["title_ko"], "title_cn": f["title_cn"], "photo_url": f["photo_url"],
         "country": f["source_country"], "platform": f["source_platform"],
         # 목록에는 1순위 링크와 차순위 개수만 — 전체는 상세(full)에서
-        "link": {"url": first["url"], "platform": first["platform"], "shop": first["shop"]} if first else None,
+        "link": {"url": first["url"], "platform": first["platform"], "shop": first["shop"], "survey_id": first["survey_id"]} if first else None,
         "link_count": len(f["links"]),
         **({"links": f["links"]} if full else {}),
         "options": f["options"], "priced": f["priced"], "price": f["price_range"],
