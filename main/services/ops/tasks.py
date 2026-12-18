@@ -97,7 +97,7 @@ async def compute(include_test: bool = False) -> dict:
             if await _naver_delay_seen(o):   # 마켓 원본에 이미 발송지연이 있으면 기록만 채우고 넘어감
                 continue
             items.append(_task("naver_delay", [o], "네이버 발송지연(OVERSEA_DELIVERY) 아직 안 함",
-                               "주문일+14일로 1회 — 끝나면 POST /ops/orders/{id}/mark {delay_requested_at}"))
+                               "결제일+6영업일(연휴 2주 전~연휴 끝은 +연휴 일수, ops-check.md)로 1회 — 끝나면 POST /ops/orders/{id}/mark {delay_requested_at}"))
         if o.confirmed and not buys.get(o.id) and not jy.get(o.id):
             stock = []
             try:
