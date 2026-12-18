@@ -55,13 +55,14 @@ REQUIREMENTS = {
         "soft": (),
     },
     "11st": {        # 상세는 네이버용 이미지. 2026-12-18 사용자 "11번가 지마켓 옥션은 쿠팡에 판매 이력 없어도 올려도됨" — 다른 몰 등록에 묶지 않는다
-        "countries": ("CN",), "export": "naver", "price": "11st",
+        #   미국 상품도 대상 (2026-12-18 사용자 "다 올릴거야", Manager 3 전달 · 11번가 미국 상품 판매중 확인)
+        "countries": ("CN", "US"), "export": "naver", "price": "11st",
         "needs": ("title", "photo", "detail", "export", "price", "option_spread"),   # 옵션 추가금 -50%~+100% (11번가 규칙, elevenst_listing.build_xml)
         "soft": (),
     },
     "esm": {         # 가격 = 11번가 판매가. 2026-12-18 사용자: 11번가 · 쿠팡 등록 여부와 무관
         #   옵션가 2만~15만 제외는 Manager2 판단(사용자 결정 아님, 12-18)이라 요건에 넣지 않는다 — 스크립트가 뺀 사유는 listing_block 으로 보인다
-        "countries": ("CN",), "export": "naver", "price": "11st",
+        "countries": ("CN", "US"), "export": "naver", "price": "11st",
         "needs": ("title", "photo", "detail", "export", "price"),
         "soft": (),
     },
