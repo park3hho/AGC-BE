@@ -220,7 +220,7 @@ async def link_brands() -> dict:
     linked = 0
     for r in rows:
         parts = [x.strip() for x in re.split(r"\s*[·/(),]\s*", r["brand_text"] or "") if x.strip()][:2]
-        first = re.split(r"[\s(]", (r["title_ko"] or "").strip())[0]
+        first = re.split(r"[\s(]", re.sub(r"^(\[[^\]]*\]\s*)+", "", (r["title_ko"] or "").strip()))[0]   # 앞의 [박스] 같은 꼬리표는 뺀다
         hit = next((idx[_norm(x)] for x in [*parts, first] if _norm(x) in idx), None)
         if hit:
             await conn.execute_query("update product set brand_id = $1 where id = $2 and brand_id is null", [hit, r["id"]])

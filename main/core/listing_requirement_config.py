@@ -27,6 +27,8 @@ CHECKS = {
     "coupang_sold": "쿠팡 판매 이력 없음",
     "st_listed": "11번가 미등록",
     "shop_hidden": "자사몰 숨김",
+    "market_listed": "마켓 등록 없음",
+    "detail_marks": "상세페이지 확인 안 된 칸 있음",
     # 막지는 않고 알려만 주는 것 (soft)
     "brand_coupang": "쿠팡 브랜드 승인 전",
 }
@@ -37,6 +39,7 @@ CHECKS = {
 #   price      판매가를 어느 판매처 가격에서 가져오나 (product_pricing.platform)
 #   price_band 옵션 판매가 허용 범위 (원) — 옵션이 2개 이상인 제품에서 범위 안 옵션이 하나도 없으면 막힘 (옵션 1개는 안 본다)
 #   needs      꼭 있어야 하는 것 (하나라도 빠지면 등록 불가)
+#   needs_by_country  구매 국가에 따라 더 필요한 것 ('*' = 그 밖의 국가)
 #   soft       빠져도 올라가지만 알려 주는 것
 REQUIREMENTS = {
     "coupang": {
@@ -59,9 +62,11 @@ REQUIREMENTS = {
         "needs": ("title", "photo", "detail", "export", "price", "price_band", "st_listed"),
         "soft": (),
     },
-    "shop": {        # 자사몰 — 숨김이 아니고 자사몰 판매가가 있으면 보인다
+    "shop": {        # 자사몰 — 노출 조건은 SHOP/BE/main/services/catalog.py _ON_SALE 과 같게 둔다 (2026-12-18 대조)
+        #   숨김이 아니고 자사몰 판매가가 있고, 미국 상품은 상세 승인 + 확인 안 된 [[칸]] 없음, 그 밖은 마켓 등록이 하나라도 있음
         "countries": ("CN", "US", "JP"), "export": None, "price": "shop",
         "needs": ("title", "photo", "price", "shop_hidden"),
+        "needs_by_country": {"US": ("detail", "detail_marks"), "*": ("market_listed",)},
         "soft": (),
     },
 }

@@ -55,7 +55,7 @@ async def facts(product_ids: list[int] | None = None) -> dict[int, dict]:
             **r, "options": 0, "priced": 0, "barcodes": 0, "costed": 0, "measured": 0, "price_range": None,
             "cost_diff_pct": None, "last_cost_at": None, "links": [], "detail_status": None, "notice_missing": list(NOTICE_LABELS),
             "brand_text": None, "exports": set(), "prices": {}, "listings": {}, "coupang_sold": False, "blocks": {},
-            "shop_price": False,
+            "shop_price": False, "detail_marks": False,
         }
     if not out:
         return out
@@ -97,7 +97,7 @@ async def facts(product_ids: list[int] | None = None) -> dict[int, dict]:
             })
 
     for r in await _rows(
-        f"""select d.product_id, d.status,
+        f"""select d.product_id, d.status, (d.content::text like '%[[%') marks,
                    (select jsonb_object_agg(x->>'label', coalesce(x->>'value', ''))
                       from jsonb_array_elements(case when jsonb_typeof(d.content->'info'->'rows') = 'array'
                                                      then d.content->'info'->'rows' else '[]'::jsonb end) x
@@ -110,6 +110,7 @@ async def facts(product_ids: list[int] | None = None) -> dict[int, dict]:
         if isinstance(info, str):
             info = json.loads(info)
         f["detail_status"] = r["status"]
+        f["detail_marks"] = bool(r["marks"])
         f["notice_missing"] = [k for k in NOTICE_LABELS if (info.get(k) or "").strip() in NOTICE_EMPTY]
         f["brand_text"] = (info.get("브랜드 · 제조사") or "").strip() or None
 
@@ -202,8 +203,12 @@ def evaluate(channel_key: str, f: dict) -> dict:
         "coupang_sold": f["coupang_sold"],
         "st_listed": bool(f["listings"].get("11st")),
         "shop_hidden": not f["shop_hidden"],
+        "market_listed": any(f["listings"].values()),
+        "detail_marks": not f["detail_marks"],
     }
-    for k in req["needs"]:
+    extra = req.get("needs_by_country") or {}
+    country = f["source_country"] or "CN"
+    for k in (*req["needs"], *extra.get(country, extra.get("*", ()))):
         if k == "price_band" and not have["price"]:
             continue                      # 판매가가 없으면 '판매가 없음' 하나만
         if not have[k]:
