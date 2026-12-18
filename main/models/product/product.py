@@ -30,6 +30,8 @@ class Product(BaseModel):
     # 구매처 (2026-12-13) — 어느 나라 어느 플랫폼에서 사 오는 상품인가. 값 목록은 core/source_config.py. 기본 CN·taobao = 기존 타오바오 흐름
     source_country = fields.CharField(max_length=2, default="CN")         # 구매 국가 코드 CN · US · JP
     source_platform = fields.CharField(max_length=20, default="taobao")   # 구매 플랫폼 코드 taobao · amazon · rakuten · other
+    # 브랜드 · 상표 (2026-12-18) — brand_registry 연결. 비면 아직 못 맞춘 제품
+    brand = fields.ForeignKeyField("models.BrandRegistry", related_name="products", null=True, on_delete=fields.SET_NULL)
     deleted_at = fields.DatetimeField(null=True)                  # 소프트 삭제 시각 — 값이 있으면 목록·상세에서 숨김
 
     class Meta:

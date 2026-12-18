@@ -304,7 +304,7 @@ class ShippingService:
         base_by_product = {}
         if products:
             surveys = await alive_surveys().filter(product_id__in=[p.id for p in products]).order_by(
-                "product_id", "-survey_date", "-id"
+                "product_id", "priority", "-survey_date", "-id"
             )
             for s in surveys:
                 base_by_product.setdefault(s.product_id, s)

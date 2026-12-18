@@ -122,7 +122,7 @@ class PriceSurveyService:
     @staticmethod
     async def summaries(product_id: int) -> list[dict]:
         """제품 상세에 붙이는 조사 요약 목록 (조사일 최근 순)."""
-        rows = await _with_option_stats(alive_surveys().filter(product_id=product_id)).order_by("-survey_date", "-id")
+        rows = await _with_option_stats(alive_surveys().filter(product_id=product_id)).order_by("priority", "-survey_date", "-id")
         return [survey_summary_dict(s) for s in rows]
 
     @staticmethod
@@ -155,6 +155,8 @@ class PriceSurveyService:
                     await PriceSurveyPrice.filter(survey_id=s.id, option_id__in=gone).using_db(conn).delete()
                     await soft_delete(gone, conn)
                 await refresh_current_prices(s.product_id, conn)
+            elif "priority" in data:      # 우선순위만 바꿔도 현재 원가 기준 조사가 달라진다 (2026-12-18)
+                await refresh_current_prices(s.product_id, conn, reason="매입 링크 우선순위 변경")
         return await PriceSurveyService.get(s.id)
 
     @staticmethod

@@ -48,7 +48,7 @@ async def _get_product(product_id: int) -> Product:
 
 async def _base_survey(product_id: int) -> Optional[PriceSurvey]:
     """기준 조사 = 살아 있는 조사 중 조사일 최근 → id 큰 순 1건."""
-    return await alive_surveys().filter(product_id=product_id).order_by("-survey_date", "-id").first()
+    return await alive_surveys().filter(product_id=product_id).order_by("priority", "-survey_date", "-id").first()
 
 
 def _option_price_dict(option_id: int, op: Optional[OptionPrice], bundle_qty: int = 1) -> dict:

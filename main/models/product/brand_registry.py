@@ -28,6 +28,7 @@ class BrandRegistry(BaseModel):
     coupang_applied_at = fields.DatetimeField(null=True)
     coupang_note = fields.TextField(null=True)
     memo = fields.TextField(null=True)
+    origin = fields.CharField(max_length=10, default="coupang")   # coupang (쿠팡 브랜드 신청 때문에 넣음) · auto (상세페이지 브랜드 글에서 자동 생성, 2026-12-18)
     deleted_at = fields.DatetimeField(null=True)
 
     class Meta:

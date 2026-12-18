@@ -138,7 +138,7 @@ async def refresh_current_prices(product_id: int, conn, reason: str = "가격조
           select distinct on (p.option_id) p.option_id, p.price_cny, p.price_usd, p.ship_usd
           from price_survey_price p join price_survey s on s.id = p.survey_id
           where s.product_id = $1 and s.deleted_at is null
-          order by p.option_id, s.survey_date desc, s.id desc
+          order by p.option_id, s.priority, s.survey_date desc, s.id desc
         ) x
         where o.id = x.option_id and o.product_id = $1
           and (o.price_cny is distinct from x.price_cny or o.price_usd is distinct from x.price_usd

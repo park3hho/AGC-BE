@@ -485,6 +485,18 @@ detail_page_common (행 1개, id=1 — S6 해외구매대행 안내 + 등록번�
 - 하자·오배송·설명과 다름의 반품비는 판매자 부담(전자상거래법 §18). 단순변심만 실비 청구, 반품위약금·보관비 등 추가 청구 금지.
 - 무료배송에 조건(제주·도서산간 추가비 등)을 붙이려면 상세페이지 S6 와 무료배송 띠 문구도 같이 고친다.
 
+### 6.8 데이터베이스 — 등록 요건 · 장부 복사 (2026-12-18, migration 76)
+
+- **요건표는 한 곳** — `core/listing_requirement_config.py`. `CHANNELS`(판매처 열) · `REQUIREMENTS`(판매처마다 꼭 있어야 하는 것) · `CHECKS`(사유 글) · `STATES` · `MATERIALS`(자료 칸). 요건을 바꾸면 여기만 고친다. 계산은 `services/product/readiness.py` (`facts` → `evaluate` → `check`).
+  - 지금은 화면(`GET /product-db`)만 이 표를 쓴다. 등록 스크립트(`scripts/market/cp_base.py` · `nv_base.py` · `st_new.py` · `esm_bulk.py`)는 아직 자기 검사를 쓰므로 화면 판정과 어긋날 수 있다 — 스크립트가 `readiness.check()` 를 쓰게 합치는 것은 다음 단계.
+  - 스크립트만 아는 사유(카테고리 매핑 · 이미지 크기 · 옵션가 범위)는 `listing_block` 에 적힌 것을 그대로 붙인다.
+- **장부는 파일이 정본, DB 는 복사본** — 11번가 · G마켓·옥션 등록 스크립트는 `/private/market/*.json` 에 쓴다. `services/product/product_db_sync.py` 가 파일이 바뀌면 `market_listing(source='ledger')` 와 `listing_block` 으로 옮긴다 (`auto_loop` 의 `product_db`, 10분). `market_listing.platform` 에 `11st` · `gmarket` 이 생겼고, G마켓·옥션은 장부가 하나라 `gmarket` 한 줄로 적는다 (옥션 번호 없음). 번호를 모르는 줄은 `sent:{key}`.
+- **새 테이블 `listing_block`** (`models/product/listing.py`) — 스크립트가 등록에서 뺀 사유. `product` FK (CASCADE) · `platform` · `option_key`(옵션 단위면 옵션 id) · `reason` · `detail` · `source`(esm_prep · esm_prepopt · esm_removed) · `seen_at`.
+- **추가한 칸** (모두 null 허용 · 기본값 있음 — 기존 동작 그대로)
+  - `price_survey.priority`(smallint, 기본 1) · `source_platform` · `shop_name` — 차순위 매입 링크. 새 표를 만들지 않고 조사 한 건 = 매입 링크 한 곳으로 본다. '최근 조사'를 고르는 곳은 전부 `order_by("priority", "-survey_date", "-id")`.
+  - `product.brand_id` → `brand_registry` (SET NULL) · `brand_registry.origin`(기본 `coupang`) — 상세페이지 '브랜드 · 제조사' 글과 이름이 정확히 같은 것만 잇는다.
+  - `product_option.last_cost` · `last_cost_currency` · `last_cost_at` · `last_purchase_id` — 최근 실매입가. 구매 기록이 저장될 때(`cost_sync.set_last_cost`)와 6시간마다 다시 계산. 기록가격(`price_cny`)은 건드리지 않는다.
+
 ## 7. 환경 · 실행
 
 **.env**

@@ -12,6 +12,10 @@ class PriceSurvey(BaseModel):
     survey_date = fields.DateField()                               # 조사일
     photo_url = fields.CharField(max_length=1000, null=True)      # 제품 사진 link (조사 시점)
     taobao_url = fields.CharField(max_length=1000)                # 구매할 타오바오 링크 (공식몰 위주)
+    # 매입 링크 우선순위 (2026-12-18) — 조사 1건 = 매입 링크 1개. 1 = 지금 사는 곳 (현재 원가 · 구매 흐름 기준), 2·3 = 차순위
+    priority = fields.SmallIntField(default=1)
+    source_platform = fields.CharField(max_length=20, null=True)   # 이 링크의 매입처 코드 (core/source_config) — 비면 제품 값
+    shop_name = fields.CharField(max_length=200, null=True)        # 판매자 (상점 이름)
 
     # 국내 판매처 최저가 — 없어도 됨 (원화, 정수)
     coupang_min_price = fields.IntField(null=True)
@@ -61,6 +65,11 @@ class ProductOption(BaseModel):
     spec_note = fields.CharField(max_length=200, null=True)        # 괄호 속 부가 설명 (약 · 상자 크기 · 섞인 구성 등)
     spec_checked = fields.BooleanField(default=False)              # 사람이 확인함
     spec_source = fields.CharField(max_length=8, null=True, default="auto")   # auto (해석기) · manual (사람이 고침)
+    # 최근 실매입가 (2026-12-18) — 구매 기록에서 자동 (services/order/cost_sync.set_last_cost). 기록가격(price_cny)은 안 바꾼다
+    last_cost = fields.DecimalField(max_digits=12, decimal_places=2, null=True)   # 1단위 실매입가
+    last_cost_currency = fields.CharField(max_length=3, null=True)                # CNY · USD …
+    last_cost_at = fields.DatetimeField(null=True)                                # 그 구매 시각
+    last_purchase_id = fields.IntField(null=True)                                 # 그 구매 기록 id
 
     class Meta:
         table = "product_option"

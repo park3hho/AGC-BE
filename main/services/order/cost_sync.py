@@ -80,6 +80,22 @@ async def check_purchase(p: TaobaoPurchase, source: str = "auto") -> dict | None
     return {"issue_id": i.id, "new": new, "option_id": oid, "pct": pct}
 
 
+async def set_last_cost(p: TaobaoPurchase) -> bool:
+    """구매 1건 → 그 옵션의 최근 실매입가 (product_option.last_cost …, 2026-12-18). 기록가격(price_cny)은 바꾸지 않는다.
+    환불 · 구성 다름처럼 비교하지 않는 구매는 넘어가고, 더 최근 구매가 이미 적혀 있으면 그대로 둔다.
+    환불 · 삭제로 값이 틀어지면 services/product/product_db_sync.rebuild_last_costs 가 전체를 다시 맞춘다."""
+    from models.product.price_survey import ProductOption
+    oid, unit, why = await evaluate(p, p.order if p.order_id else None)
+    if why or not oid or unit is None:
+        return False
+    at = p.purchased_at or p.created_at
+    opt = await ProductOption.get_or_none(id=oid)
+    if not opt or (opt.last_cost_at and at and opt.last_cost_at > at and opt.last_purchase_id != p.id):
+        return False
+    await ProductOption.filter(id=oid).update(last_cost=unit, last_cost_currency="CNY", last_cost_at=at, last_purchase_id=p.id)
+    return True
+
+
 async def on_purchase(purchase_id: int) -> None:
     """구매 저장 · 수정 뒤 — 매입가는 바꾸지 않고 비교만. 실패해도 구매 저장은 살린다."""
     try:
@@ -88,6 +104,7 @@ async def on_purchase(purchase_id: int) -> None:
             r = await check_purchase(p)
             if r and r["new"]:
                 logger.info(f"매입가 차이 이슈 {r['issue_id']} option={r['option_id']} {r['pct']:+d}% (구매 {purchase_id})")
+            await set_last_cost(p)       # 최근 실매입가 칸 (2026-12-18) — 비교와 따로, 기록가격은 그대로
     except Exception as e:
         logger.warning(f"매입가 비교 실패 purchase={purchase_id}: {type(e).__name__}: {e}")
 

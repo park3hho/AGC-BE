@@ -30,7 +30,7 @@ async def _list_extras(product_ids: list[int]) -> dict[int, dict]:
     # 제품별 최근 조사 (조사일 최근 → id 큰 순 첫 번째)
     surveys = await (
         alive_surveys().filter(product_id__in=product_ids)
-        .order_by("-survey_date", "-id").values("id", "product_id", "code", "survey_date")
+        .order_by("priority", "-survey_date", "-id").values("id", "product_id", "code", "survey_date")
     )
     latest = {}
     for s in surveys:

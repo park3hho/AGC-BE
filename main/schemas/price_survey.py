@@ -4,6 +4,7 @@ from typing import Optional
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
+from core.source_config import check_source_platform
 from schemas.common import check_photo_url, check_url, clean_str
 
 
@@ -59,6 +60,10 @@ class PriceSurveyCreate(BaseModel):
     coupang_url: Optional[str] = Field(default=None, max_length=1000)
     naver_min_price: Optional[int] = Field(default=None, ge=0)
     naver_url: Optional[str] = Field(default=None, max_length=1000)
+    # 매입 링크 우선순위 (2026-12-18) — 1 = 지금 사는 곳 (현재 원가 · 구매 흐름 기준), 2·3 = 차순위. 차순위 조사는 현재 원가를 바꾸지 않는다
+    priority: int = Field(default=1, ge=1, le=9)
+    source_platform: Optional[str] = Field(default=None, max_length=20)   # 이 링크의 매입처 코드 — 비면 제품 값
+    shop_name: Optional[str] = Field(default=None, max_length=200)        # 판매자 (상점 이름)
     options: list[PriceSurveyOptionIn] = Field(min_length=1)
 
     @field_validator("product_code")
@@ -86,6 +91,16 @@ class PriceSurveyCreate(BaseModel):
     @classmethod
     def validate_urls(cls, v):
         return check_url(v)
+
+    @field_validator("source_platform")
+    @classmethod
+    def validate_source_platform(cls, v):
+        return check_source_platform(clean_str(v) or None)
+
+    @field_validator("shop_name")
+    @classmethod
+    def validate_shop_name(cls, v):
+        return clean_str(v) or None
 
     @model_validator(mode="after")
     def check_duplicate_options(self):
@@ -116,6 +131,10 @@ class PriceSurveyUpdate(BaseModel):
     coupang_url: Optional[str] = Field(default=None, max_length=1000)
     naver_min_price: Optional[int] = Field(default=None, ge=0)
     naver_url: Optional[str] = Field(default=None, max_length=1000)
+    # 매입 링크 우선순위 (2026-12-18) — 1 = 지금 사는 곳 (현재 원가 · 구매 흐름 기준), 2·3 = 차순위. 차순위 조사는 현재 원가를 바꾸지 않는다
+    priority: Optional[int] = Field(default=None, ge=1, le=9)
+    source_platform: Optional[str] = Field(default=None, max_length=20)   # 이 링크의 매입처 코드 — 비면 제품 값
+    shop_name: Optional[str] = Field(default=None, max_length=200)        # 판매자 (상점 이름)
     options: Optional[list[PriceSurveyOptionIn]] = Field(default=None, min_length=1)
 
     @field_validator("taobao_url")
@@ -135,6 +154,16 @@ class PriceSurveyUpdate(BaseModel):
     @classmethod
     def validate_urls(cls, v):
         return check_url(v)
+
+    @field_validator("source_platform")
+    @classmethod
+    def validate_source_platform(cls, v):
+        return check_source_platform(clean_str(v) or None)
+
+    @field_validator("shop_name")
+    @classmethod
+    def validate_shop_name(cls, v):
+        return clean_str(v) or None
 
     @field_validator("options")
     @classmethod

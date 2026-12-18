@@ -61,6 +61,7 @@ def _survey_base(s) -> dict:
         "photo_url": s.photo_url,
         "taobao_url": s.taobao_url,
         "purchase_url": s.taobao_url,   # 중립 별칭 (2026-12-13) — 구매처 링크, taobao_url 과 같은 값
+        "priority": s.priority, "source_platform": s.source_platform, "shop_name": s.shop_name,   # 매입 링크 우선순위 (2026-12-18)
         "coupang_min_price": s.coupang_min_price,
         "coupang_url": s.coupang_url,
         "naver_min_price": s.naver_min_price,

@@ -21,6 +21,7 @@ from routers import issues as issues_router   # 이슈 리포트 (2026-11-27)
 from routers import blacklist as blacklist_router   # 블랙리스트 (2026-12-01)
 from routers import sales_channel as sales_channel_router   # 판매처 설정 (2026-12-15)
 from routers import invest_deck as invest_deck_router   # 설정 › 투자 설명 (2026-12-05)
+from routers import product_db as product_db_router   # 데이터베이스 — 자료 유무 · 판매처별 등록 상태 (2026-12-18)
 from routers import (
     import_decl,
     company_reminder,
@@ -123,6 +124,7 @@ app.include_router(shop_pricing_router.router)   # 가격 책정 › 자사몰 �
 app.include_router(issues_router.router)   # 이슈 리포트 (2026-11-27)
 app.include_router(blacklist_router.router)   # 블랙리스트 (2026-12-01)
 app.include_router(invest_deck_router.router)   # 설정 › 투자 설명 (2026-12-05)
+app.include_router(product_db_router.router)   # 데이터베이스 (2026-12-18)
 app.include_router(upload.router)
 
 # 업로드된 사진 내려주기 — /files/photos/2026/10/xxx.jpg

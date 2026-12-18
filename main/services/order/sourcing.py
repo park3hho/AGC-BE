@@ -76,7 +76,7 @@ async def order_sourcing(o: MarketOrder) -> Optional[dict]:
     opt = await ProductOption.get_or_none(id=option_id) if option_id else None
     survey = None
     if opt:
-        survey = await PriceSurvey.filter(product_id=opt.product_id, deleted_at=None).order_by("-survey_date", "-id").first()
+        survey = await PriceSurvey.filter(product_id=opt.product_id, deleted_at=None).order_by("priority", "-survey_date", "-id").first()
         if not survey:
             ob = await PriceSurveyPrice.filter(option_id=opt.id).order_by("-survey__survey_date", "-survey_id").first()
             survey = await PriceSurvey.get_or_none(id=ob.survey_id) if ob else None
@@ -93,7 +93,7 @@ async def order_sourcing(o: MarketOrder) -> Optional[dict]:
         opt, survey = None, None
     if not survey:
         survey = (
-            await PriceSurvey.filter(product_id=product.id, deleted_at=None).order_by("-survey_date", "-id").first()
+            await PriceSurvey.filter(product_id=product.id, deleted_at=None).order_by("priority", "-survey_date", "-id").first()
         )
     return {
         "product_id": product.id, "product_code": product.code, "product_title": product.title_ko,

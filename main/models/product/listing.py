@@ -28,3 +28,20 @@ class MarketListing(BaseModel):
     class Meta:
         table = "market_listing"
         unique_together = (("platform", "market_product_id"),)
+
+
+class ListingBlock(BaseModel):
+    """판매처 등록 제외 사유 (2026-12-18) — 등록 스크립트·장부가 남긴 판정. 제품 × 판매처 × 사유 1줄.
+    자료가 빠져서 못 올리는 것은 여기 두지 않는다 (services/product/readiness 가 그때그때 계산).
+    여기는 계산으로 알 수 없는 것만: G마켓·옥션 카테고리 매핑 · 이미지 크기 · 가격 범위 등 (source 마다 통째로 갈아 끼움)."""
+
+    product = fields.ForeignKeyField("models.Product", related_name="listing_blocks", on_delete=fields.CASCADE)
+    platform = fields.CharField(max_length=20)                    # 판매처 코드 (core/pricing_config.Platform 값)
+    option_key = fields.CharField(max_length=60, null=True)       # 옵션 단위 사유면 '제품 id:옵션 id'
+    reason = fields.CharField(max_length=100)                     # 사유 (묶어 세는 짧은 글)
+    detail = fields.TextField(null=True)
+    source = fields.CharField(max_length=20)                      # esm_prep · esm_prepopt · esm_removed …
+    seen_at = fields.DatetimeField(null=True)                     # 장부 파일이 바뀐 시각
+
+    class Meta:
+        table = "listing_block"
