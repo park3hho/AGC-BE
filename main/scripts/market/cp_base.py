@@ -58,7 +58,10 @@ US_BRAND_IDS = {"Dr Pepper": "KR-40947", "Gatorade": "KR-69134", "Propel": "KR-7
                 "Electrolit": "KR-56142", "일렉트롤릿": "KR-56142", "Good & Plenty": "KR-51769", "Orville Redenbacher's": "KR-47769",
                 # 12/16 기존 브랜드 내 브랜드 추가 (로고 확인)
                 "졸리 랜처": "KR-51267", "Jolly Rancher": "KR-51267", "Sour Patch Kids": "KR-48313", "Lotus Foods": "KR-48755",
-                "KA-ME": "KR-49839", "Panda": "KR-47576", "SunChips": "KR-49901", "Wiley Wallaby": "KR-48766", "Lay's": "KR-47833"}
+                "KA-ME": "KR-49839", "Panda": "KR-47576", "SunChips": "KR-49901", "Wiley Wallaby": "KR-48766", "Lay's": "KR-47833",
+# 12/18 쿠팡 거절 메시지가 알려 준 값 (퀘스트 프로틴바 926)
+"Quest Nutrition": "KR-61654", "퀘스트 뉴트리션": "KR-61654", "퀘스트뉴트리션": "KR-61654"}
+BRAND_OFFICIAL["KR-61654"] = "퀘스트뉴트리션"
 _OZ = re.compile(r"\s*\(\s*[\d.]+\s*(?:fl\.?\s*)?(?:oz|lb|lbs)\s*\)", re.I)
 
 
@@ -213,7 +216,7 @@ async def meta(code):
     return _meta[code]
 
 
-def build_attrs(m, sp, total):
+def build_attrs(m, sp, total, comp=""):
     out = []
     for a in m.get("attributes", []):
         if a.get("exposed") != "EXPOSED":
@@ -227,6 +230,8 @@ def build_attrs(m, sp, total):
             units = a.get("usableUnits") or []
             u = "개" if (not units or "개" in units) else units[0]
             out.append({"attributeTypeName": n, "attributeValueName": f"{total}{u}"})
+        elif n == "구성품" and comp:   # 선물세트 카테고리 필수 (2026-12-18 '필수 구매 옵션 존재하지 않습니다' 거절)
+            out.append({"attributeTypeName": n, "attributeValueName": comp[:50]})
     return out
 
 
@@ -352,7 +357,7 @@ def payload(pr, cat_code, m, food_type):
         it.update({"itemName": name, "originalPrice": r["sale_price"], "salePrice": r["sale_price"], "unitCount": total,
                    "externalVendorSku": f"{pr['code']}-{r['oid']}" + (f"x{bq}" if bq > 1 else ""), "searchTags": tags,
                    "images": [{"imageOrder": 0, "imageType": "REPRESENTATION", "vendorPath": PUB + rep_url(pr["photo"])}],
-                   "attributes": build_attrs(m, sp, total), "contents": contents,
+                   "attributes": build_attrs(m, sp, total, re.sub(r"\s{2,}", " ", f"{pr['brand']} {pr['flavor']} {name}").strip()), "contents": contents,
                    "notices": build_notices(m, pr["notice_title"], pr["im"], name if sp.get("mixed") else f"{sp['amt']}{sp['unit']} × {total}{sp['word']}", pr["content"], food_type)})
         items.append(it)
     body["items"] = items
