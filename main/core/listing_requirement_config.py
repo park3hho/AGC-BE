@@ -52,14 +52,14 @@ REQUIREMENTS = {
         "needs": ("title", "photo", "detail", "export", "price", "coupang_sold"),
         "soft": (),
     },
-    "11st": {        # 2026-12-15 사용자 "다올려": 쿠팡에 올라간 상품 전체. 상세는 네이버용 이미지를 쓴다
+    "11st": {        # 상세는 네이버용 이미지. 2026-12-18 사용자 "11번가 지마켓 옥션은 쿠팡에 판매 이력 없어도 올려도됨" — 다른 몰 등록에 묶지 않는다
         "countries": ("CN",), "export": "naver", "price": "11st",
-        "needs": ("title", "photo", "detail", "export", "price", "coupang_listed"),
+        "needs": ("title", "photo", "detail", "export", "price"),
         "soft": (),
     },
-    "esm": {         # 11번가에 올린 상품을 그대로 바꿔 올린다 (가격 = 11번가). 옵션가 2만~15만만 (esm_bulk.py)
+    "esm": {         # 가격 = 11번가 판매가 · 옵션가 2만~15만만 (esm_bulk.py). 2026-12-18 사용자: 11번가 · 쿠팡 등록 여부와 무관
         "countries": ("CN",), "export": "naver", "price": "11st", "price_band": (20000, 150000),
-        "needs": ("title", "photo", "detail", "export", "price", "price_band", "st_listed"),
+        "needs": ("title", "photo", "detail", "export", "price", "price_band"),
         "soft": (),
     },
     "shop": {        # 자사몰 — 노출 조건은 SHOP/BE/main/services/catalog.py _ON_SALE 과 같게 둔다 (2026-12-18 대조)
