@@ -58,3 +58,22 @@ def shop_settle_date(provider: str | None, paid_on: _date | None) -> _date | Non
             if cnt == n:
                 return d
         d += _td(days=1)
+
+# 오픈마켓 정산일 (2026-12-19 사용자 "넣어") — 구매확정(구매결정)일 + N영업일, 주말·공휴일 건너뜀.
+#   11번가 일반정산: 구매확정 +2영업일 전액 (파트너 1·2등급은 +1 — 등급 오르면 여기만 1로). 빠른정산은 가입 3개월 뒤 대상이라 아직 없음.
+#   G마켓: 구매결정 다음 영업일. 옥션: 계좌송금이면 다음 영업일(판매예치금이면 즉시 — 송금 방식 바꾸면 0으로).
+#   자동 구매확정: 셋 다 배송완료 8일째(주말 포함) — order_service.AUTO_DECIDE_DAYS.
+MARKET_SETTLE_BIZDAYS = {"11st": 2, "gmarket": 1, "auction": 1}
+
+
+def market_settle_date(market: str, decided_on: _date | None) -> _date | None:
+    """구매확정일 → 정산(예정)일. 규칙이 없는 마켓이면 None."""
+    n = MARKET_SETTLE_BIZDAYS.get(market)
+    if n is None or not decided_on:
+        return None
+    d = decided_on
+    while n > 0 or not _biz(d):
+        d += _td(days=1)
+        if _biz(d):
+            n -= 1
+    return d

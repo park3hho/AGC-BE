@@ -15,7 +15,7 @@ from tortoise.exceptions import IntegrityError
 from tortoise.expressions import Q
 
 from core.account_crypto import decrypt_secret, encrypt_secret
-from core.settle_config import FAST_SETTLE_ENABLED, FAST_SETTLE_LAG_DAYS, FAST_SETTLE_RATE_PCT, FAST_SETTLE_SINCE, shop_settle_date
+from core.settle_config import FAST_SETTLE_ENABLED, FAST_SETTLE_LAG_DAYS, FAST_SETTLE_RATE_PCT, FAST_SETTLE_SINCE, market_settle_date, shop_settle_date
 from models.order.order import MarketOrder, OrderEvent, OrderSyncRun
 from models.order.jiyun import JiyunShipment
 from models.order.purchase import TaobaoPurchase
@@ -563,6 +563,27 @@ async def shop_settle_fill(o: MarketOrder, provider: str | None) -> bool:
     await o.save(update_fields=["settlement_date", "updated_at"])
     return True
 
+MARKET_DECIDED = {"11st", "gmarket", "auction"}   # 구매확정 상태 = DECIDED (elevenst_client · esm_orders)
+
+
+async def market_decided_fill(o: MarketOrder, actor: dict, run) -> bool:
+    """11번가·G마켓·옥션 구매확정 → 구매확정일(처음 확인한 날, KST)과 정산 예정일(core/settle_config.market_settle_date)을 채운다 (2026-12-19).
+    마켓 수집 데이터에 확정 시각이 없어 수집에서 DECIDED 를 처음 본 날을 구매확정일로 쓴다 (수집 주기가 짧아 하루 안쪽 오차)."""
+    if o.market not in MARKET_DECIDED or o.is_test or o.market_status != "DECIDED" or o.stage == "cancelled":
+        return False
+    rec = o.settle_recognized_on or datetime.now(KST).date()
+    due = market_settle_date(o.market, rec)
+    if (o.settle_recognized_on, o.settlement_date) == (rec, due):
+        return False
+    first = o.settle_recognized_on is None
+    o.settle_recognized_on, o.settlement_date = rec, due
+    await o.save(update_fields=["settle_recognized_on", "settlement_date", "updated_at"])
+    if first:
+        await log_event(o, actor, "purchase_decided", f"{MARKET_LABEL.get(o.market, o.market)} 구매확정 — {rec}, 정산 {due} 예정" + run_suffix(run),
+                        {**run_tag(run), "recognized_on": rec.isoformat(), "due_on": due.isoformat() if due else None}, run)
+    return True
+
+
 async def upsert_line(line: dict, actor: dict, run) -> str:
     """반환: created · changed · same."""
     fp = receiver_fingerprint(line["pccc"], line["receiver_name"], line["phone"], line["zip"])
@@ -643,6 +664,8 @@ async def upsert_line(line: dict, actor: dict, run) -> str:
     if line["market"] == "shop":
         await _shop_decided(o, line, actor, run)
         await shop_settle_fill(o, (line.get("raw") or {}).get("provider"))
+    elif line["market"] in MARKET_DECIDED:
+        await market_decided_fill(o, actor, run)
     if not diff and not receiver_changed:
         return "same"
     data = {**run_tag(run), "diff": diff}
@@ -1204,6 +1227,14 @@ def settle_info(o: MarketOrder) -> dict | None:
             out["paid_on"] = out["paid_on"] or out["due_on"]
         else:
             stage = "decided" if o.settle_recognized_on else "delivered"
+    elif o.market in MARKET_DECIDED:   # 11번가·G마켓·옥션: 구매확정 + N영업일 정산 (2026-12-19). 입금 확인 API 가 없어 정산일이 지나면 정산완료로 본다
+        if o.settle_paid_on or (o.settlement_date and today >= o.settlement_date):
+            stage = "paid"
+            out["paid_on"] = out["paid_on"] or out["due_on"]
+        elif o.market_status == "DECIDED" or o.settle_recognized_on:
+            stage = "decided"
+        else:
+            stage = "delivered"
     else:
         stage = "delivered"
     return {**out, "stage": stage}
@@ -1212,8 +1243,8 @@ def settle_info(o: MarketOrder) -> dict | None:
 #   네이버: 배송완료일 + 8일 (구매자가 연장하면 1회 10일씩 최대 3회 — API 에 연장 정보가 없어 반영 못 함, 화면에 안내)
 #   쿠팡: 배송완료일 + 7일 (주말·공휴일 포함)
 #   배송완료일: 마켓 원본(deliveredDate) > 국내 배송 기록 택배 조회 배송완료 > 마켓 상태가 배송완료로 바뀐 걸 수집한 시각
-AUTO_DECIDE_DAYS = {"naver": 8, "coupang": 7, "shop": 10}   # 자사몰 10일 = 약관 청약철회 기간(SHOP payment_service.AUTO_CONFIRM_DAYS)
-DELIVERED_STATUS = {"naver": "DELIVERED", "coupang": "FINAL_DELIVERY", "shop": "DELIVERED"}
+AUTO_DECIDE_DAYS = {"naver": 8, "coupang": 7, "shop": 10, "11st": 8, "gmarket": 8, "auction": 8}   # 11번가·G마켓·옥션: 배송완료 8일째 (2026-12-19)   # 자사몰 10일 = 약관 청약철회 기간(SHOP payment_service.AUTO_CONFIRM_DAYS)
+DELIVERED_STATUS = {"naver": "DELIVERED", "coupang": "FINAL_DELIVERY", "shop": "DELIVERED", "11st": "DELIVERED", "gmarket": "DELIVERED", "auction": "DELIVERED"}
 
 
 def _raw_delivered(o: MarketOrder) -> datetime | None:
@@ -1239,7 +1270,7 @@ async def auto_decide_of(orders: list) -> dict[int, dict]:
     for e in await OrderEvent.filter(order_id__in=list(by_id), kind="changed").order_by("created_at"):
         to = (((e.data or {}).get("diff") or {}).get("market_status") or [None, None])[1]
         o = by_id[e.order_id]
-        if to in (DELIVERED_STATUS[o.market], "PURCHASE_DECIDED") and e.order_id not in seen:
+        if to in (DELIVERED_STATUS[o.market], "PURCHASE_DECIDED", "DECIDED") and e.order_id not in seen:
             seen[e.order_id] = e.created_at
     today = datetime.now(KST).date()
     out = {}
