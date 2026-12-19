@@ -305,3 +305,25 @@ async def order_local_confirm(order_id: int, auth=Depends(require_ops)):
                         "11번가 발주확인 못 보냄(-3215 통관부호 칸 없음) — 고객 문자 답장 통관부호(관세청 일치)로 AGC에서만 확인 처리. 마켓은 결제완료 그대로라 고객 무료 취소 가능", "agent")
     return success(code=o.code, confirmed=True)
 
+class PcccManualIn(BaseModel):
+    pccc: str
+    reason: Optional[str] = None
+
+
+@router.post("/orders/{order_id}/pccc-manual")
+async def order_pccc_manual(order_id: int, body: PcccManualIn, auth=Depends(require_ops)):
+    """고객 답장 등으로 받은 통관부호를 직접 저장 (pccc_input=2 Manual) 하고 관세청 검증까지 — 값은 응답·로그에 안 남긴다 (2026-12-19)."""
+    import re
+    from services.order.order_service import _enc, run_pccc_check
+    pc = (body.pccc or "").strip().upper()
+    if not re.fullmatch(r"P\d{12}", pc):
+        raise HTTPException(status_code=400, detail="통관부호 형식이 아닙니다 (P + 숫자 12자리).")
+    o = await MarketOrder.get_or_none(id=order_id)
+    if not o:
+        raise HTTPException(status_code=404, detail="고객 주문을 찾지 못했습니다.")
+    o.pccc_enc = _enc(pc)
+    o.pccc_input = 2
+    await o.save(update_fields=["pccc_enc", "pccc_input", "updated_at"])
+    o = await run_pccc_check(o, actor_of(auth), body.reason or "통관부호 직접 입력(Manual)")
+    return success(code=o.code, pccc_input=o.pccc_input, pccc_status=o.pccc_status, message=o.pccc_message)
+

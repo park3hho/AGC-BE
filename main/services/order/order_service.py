@@ -551,7 +551,7 @@ async def upsert_line(line: dict, actor: dict, run) -> str:
     o = await MarketOrder.get_or_none(market=line["market"], line_no=line["line_no"])
 
     if o is None:
-        o = await MarketOrder.create(market=line["market"], line_no=line["line_no"], **fields, **secret)
+        o = await MarketOrder.create(market=line["market"], line_no=line["line_no"], pccc_input=1 if line["pccc"] else 0, **fields, **secret)
         await issue_code(o, actor, run)
         if o.market == "11st":
             await _alert_11st_new(o, line)
@@ -609,6 +609,8 @@ async def upsert_line(line: dict, actor: dict, run) -> str:
     receiver_changed = o.receiver_hash != fp
     for k, v in {**fields, **secret}.items():
         setattr(o, k, v)
+    if line["pccc"] and "pccc_enc" in secret:   # 마켓이 준 값이면 Auto — 직접 넣은 값(2)도 마켓 값으로 덮이면 1
+        o.pccc_input = 1
     await o.save()
     if line["market"] == "shop":
         await _shop_decided(o, line, actor, run)
@@ -1107,7 +1109,7 @@ def order_dict(o: MarketOrder) -> dict:
         "settlement_date": o.settlement_date.isoformat() if o.settlement_date else None,
         "settle": settle_info(o),
         "bundle_key": o.bundle_key,
-        "memo_manual": o.memo_manual, "memo_auto": o.memo_auto or [],
+        "memo_manual": o.memo_manual, "memo_auto": o.memo_auto or [], "pccc_input": o.pccc_input,
     }
 
 
@@ -1502,6 +1504,7 @@ async def send_11st_invoice(order_id: int, courier: str, tracking_no: str, auth:
         await r.save(update_fields=["market_status", "updated_at"])
         await log_event(r, actor, "market_invoice_sent", f"11번가 발송처리 — {courier} {no}", {"received": msg})
     return {"ok": True, "message": msg, "orders": [r.code for r in rows]}
+
 
 
 

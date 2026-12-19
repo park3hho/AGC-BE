@@ -17,6 +17,7 @@ class MarketOrder(BaseModel):
     confirmed = fields.BooleanField(default=False)                  # 마켓에 발주확인됨 (네이버 placeOrderStatus=OK · 쿠팡 INSTRUCT 이후)
     memo_manual = fields.TextField(null=True)                      # 비고 — 사람이 직접 적음 (2026-12-19)
     memo_auto = fields.JSONField(default=list)                      # 비고 — 서버·루틴이 자동 기입 [{key, text, at, by}] — 같은 key 는 한 줄만 (2026-12-19)
+    pccc_input = fields.SmallIntField(default=0)                    # 통관부호 기입 방식 — 0 기입안됨 · 1 Auto(마켓이 준 값) · 2 Manual(사람·에이전트가 직접 넣음) (2026-12-19)
     stage = fields.CharField(max_length=20, default="received")     # AGC 큰 단계 received(접수) · processing(처리) · done(완료) · cancelled(취소)
     ordered_at = fields.DatetimeField(null=True)
     paid_at = fields.DatetimeField(null=True)
@@ -110,4 +111,5 @@ class OrderSyncRun(BaseModel):
 
     class Meta:
         table = "order_sync_run"
+
 
