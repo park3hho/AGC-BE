@@ -341,8 +341,9 @@ async def compute(include_test: bool = False) -> dict:
 
 # ------------------------------------------------------------ 회차 모드 (비용 줄이기, 2026-11-19 Manager2·사용자 "ㅇㅋ")
 # 루틴은 회차 맨 앞에서 GET /ops/check-mode 를 부르고, full 일 때만 플레이북을 읽고 정식 점검을 한다.
-URGENT_TYPES = ("claim", "confirm", "naver_delay", "import_decl", "cancel_followup", "purchase",
+URGENT_TYPES = ("claim", "confirm", "naver_delay", "import_decl", "cancel_followup", "purchase", "us_purchase",
                 "jiyun_pay_notice", "invoice", "jiyun_record")
+US_TRACK_H = (9, 13, 17, 21)   # 아마존 발송 전 주문의 Track package 확인 회차 (KST)
 RUN_EVERY_MIN = 120      # 루틴 간격 (12-10 사용자: 2시간마다, 낮 07·09·11·13·15·17·19·21시에만 — 밤에는 돌리지 않음)
 NEW_WINDOW_MIN = 135     # 새 주문·클레임을 full 로 잡는 창 — 회차 간격(2시간)보다 넉넉히
 DAILY_FULL_H = 7         # 강제 정식 점검은 하루 한 번, 그날 첫 회차 07시대 (12-10 사용자: 밤 회차 폐지로 04:30 → 07:00) — 서버가 모르는 브라우저 변화 확인
@@ -365,6 +366,9 @@ async def check_mode(now: datetime | None = None) -> dict:
         seen = set(await AgentAlert.filter(key__in=list(keys)).values_list("key", flat=True))
         urgent += [x for x in t["items"] if x["type"] == "stock_aging" and f"stock_aging:{x['target']['id']}" not in seen]
     urgent += [x for x in t["items"] if x["type"] == "deadline" and not x.get("alerted")]
+    # 아마존 배송 확인 (2026-12-19 사용자 "이번에꺼 잘 추적해야할듯") — 발송됐는데 국내 송장이 없으면 매 회차(수입신고 · 발송처리가 늦지 않게),
+    #   아직 발송 전이면 09·13·17·21시 회차에만 Track package 확인
+    urgent += [x for x in t["items"] if x["type"] == "us_track" and (not x["reason"].startswith("아마존 발송 전") or k.hour in US_TRACK_H)]
     if urgent:
         c: dict[str, int] = {}
         for x in urgent:
