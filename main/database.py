@@ -27,6 +27,7 @@ TORTOISE_ORM = {
                 "models.order.import_decl",   # 수입식품 구매대행 수입신고 (2026-11-11)
                 "models.order.bundle",   # 집운 묶음 PRE_LP… — 받는 사람별 한 상자, 결제하면 LP 번호 (2026-11-16)
                 "models.order.stock",   # 집운 가용재고 — 취소됐지만 환불 못 받은 소포를 다음 같은 주문에 씀 (2026-11-18)
+"models.order.us_purchase",   # 미국 구매 (아마존) (2026-12-19)
                 "models.order.measure",
                 "models.ops.alert",
                 "models.ops.health",    # 타오바오 호출·경고 기록 (2026-12-10)
@@ -42,3 +43,5 @@ TORTOISE_ORM = {
     "use_tz": True,
     "timezone": "UTC",
 }
+
+

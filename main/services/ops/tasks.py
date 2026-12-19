@@ -82,6 +82,15 @@ async def compute(include_test: bool = False) -> dict:
     def has_invoice(o) -> bool:   # 마켓에 국내 송장이 올라감
         return any(d.market_tracking_no or d.status in ("dispatched", "delivering", "delivered") for d in dom.get(o.id, []))
 
+    # 미국 구매 상품 주문 (상품 구매 국가 US) — seller_code 앞부분 = 제품 코드
+    from models.order.us_purchase import UsPurchase
+    from models.product.product import Product
+    us_codes = {p.code for p in await Product.filter(source_country="US").only("code")}
+    us_orders = {o.id for o in real if o.seller_code and o.seller_code.rsplit("-", 1)[0] in us_codes}
+    us_buys: dict[int, list] = {}
+    for u in (await UsPurchase.filter(order_id__in=ids, deleted_at=None).exclude(status="cancelled") if ids else []):
+        us_buys.setdefault(u.order_id, []).append(u)
+
     # 1) 클레임 · 2) 발주확인 · 3) 네이버 발송지연 · 7) 구매
     from services.order.stock_service import StockService
     for o in real:
@@ -98,6 +107,12 @@ async def compute(include_test: bool = False) -> dict:
                 continue
             items.append(_task("naver_delay", [o], "네이버 발송지연(OVERSEA_DELIVERY) 아직 안 함",
                                "결제일+6영업일(연휴 2주 전~연휴 끝은 +연휴 일수, ops-check.md)로 1회 — 끝나면 POST /ops/orders/{id}/mark {delay_requested_at}"))
+        if o.confirmed and o.id in us_orders:   # 미국 구매 상품 — 타오바오가 아니라 아마존 (2026-12-19)
+            if not us_buys.get(o.id) and not jy.get(o.id):
+                items.append(_task("us_purchase", [o], "미국 구매(아마존) 기록 없음",
+                                   f"{o.product_name[:40]} · {o.option_name or ''} ×{o.quantity} — 아마존 구매 뒤 POST /ops/us-purchases 로 기록",
+                                   seller_code=o.seller_code))
+            continue
         if o.confirmed and not buys.get(o.id) and not jy.get(o.id):
             stock = []
             try:
@@ -360,3 +375,4 @@ async def check_mode(now: datetime | None = None) -> dict:
         mode, reasons = "idle", ["할 일 · 새 주문 · 클레임 · 안 전한 알림 없음"]
     return {"mode": mode, "reasons": reasons, "at": now.isoformat(), "kst": k.strftime("%m-%d %H:%M"),
             "counts": t["counts"], "unreported": unrep, "new_orders": new_orders, "new_claims": new_claims}
+

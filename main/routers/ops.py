@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from core.auth_deps import require_auth
 from core.permissions import has_feature
@@ -220,3 +221,48 @@ async def bundle_notified(code: str, body: BundleNoticeIn, auth=Depends(require_
     await b.save(update_fields=["notified_at", "notice_note", "updated_at"])
     return success(bundle={"code": b.code, "notified_at": b.notified_at.isoformat() if b.notified_at else None,
                            "notice_note": b.notice_note})
+
+class UsPurchaseIn(BaseModel):
+    order_code: str
+    platform_order_no: str
+    asin: Optional[str] = None
+    item_usd: Optional[float] = None
+    ship_usd: Optional[float] = None
+    tax_usd: Optional[float] = None
+    total_usd: Optional[float] = None
+    eta: Optional[str] = None
+    note: Optional[str] = None
+
+
+@router.get("/us-purchases")
+async def list_us_purchases(order_code: Optional[str] = None, auth=Depends(require_ops)):
+    """미국 구매(아마존) 기록 — 고객 개인정보 없음."""
+    from models.order.us_purchase import UsPurchase
+    qs = UsPurchase.filter(deleted_at=None).prefetch_related("order").order_by("-id")
+    rows = await qs
+    out = [{"id": r.id, "order_code": r.order.code, "platform_order_no": r.platform_order_no, "asin": r.asin,
+            "total_usd": float(r.total_usd) if r.total_usd is not None else None, "status": r.status,
+            "eta": r.eta, "tracking_no": r.tracking_no, "purchased_at": r.purchased_at.isoformat() if r.purchased_at else None}
+           for r in rows if not order_code or r.order.code == order_code]
+    return success(items=out)
+
+
+@router.post("/us-purchases")
+async def add_us_purchase(body: UsPurchaseIn, auth=Depends(require_ops)):
+    """아마존 구매를 마친 뒤 기록 — 점검 할 일에서 '미국 구매' 가 사라지고 주문 단계가 처리중이 된다 (2026-12-19)."""
+    from models.order.us_purchase import UsPurchase
+    from services.order.order_service import restage
+    o = await MarketOrder.get_or_none(code=body.order_code)
+    if not o:
+        raise HTTPException(status_code=404, detail="고객 주문을 찾지 못했습니다.")
+    dup = await UsPurchase.filter(platform_order_no=body.platform_order_no, deleted_at=None).first()
+    if dup:
+        raise HTTPException(status_code=409, detail="같은 아마존 주문번호가 이미 기록돼 있습니다.")
+    r = await UsPurchase.create(order=o, platform_order_no=body.platform_order_no, asin=body.asin, item_usd=body.item_usd,
+                                ship_usd=body.ship_usd, tax_usd=body.tax_usd, total_usd=body.total_usd, eta=body.eta,
+                                note=body.note, purchased_at=datetime.now(timezone.utc))
+    actor = actor_of(auth)
+    await restage(o, actor, f"미국 구매(아마존) {body.platform_order_no} 기록")
+    return success(id=r.id, order_code=o.code)
+
+

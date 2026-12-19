@@ -391,7 +391,10 @@ def decide_stage(mstage: str, claim_cancelled: bool, purchased: bool) -> str:
 
 async def has_purchase(order_id: int) -> bool:
     """살아 있는 타오바오 구매 기록 (취소·환불 상태는 뺀다)."""
-    return await TaobaoPurchase.filter(order_id=order_id, deleted_at=None).exclude(cn_status="cancelled").exists()
+    if await TaobaoPurchase.filter(order_id=order_id, deleted_at=None).exclude(cn_status="cancelled").exists():
+        return True
+    from models.order.us_purchase import UsPurchase   # 미국 구매 (아마존) 도 구매로 본다 (2026-12-19)
+    return await UsPurchase.filter(order_id=order_id, deleted_at=None).exclude(status="cancelled").exists()
 
 
 def _claim_cancelled(o: MarketOrder) -> bool:
@@ -1478,3 +1481,4 @@ async def send_11st_invoice(order_id: int, courier: str, tracking_no: str, auth:
         await r.save(update_fields=["market_status", "updated_at"])
         await log_event(r, actor, "market_invoice_sent", f"11번가 발송처리 — {courier} {no}", {"received": msg})
     return {"ok": True, "message": msg, "orders": [r.code for r in rows]}
+
