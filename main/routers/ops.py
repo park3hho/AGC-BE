@@ -235,15 +235,22 @@ class UsPurchaseIn(BaseModel):
 
 
 @router.get("/us-purchases")
-async def list_us_purchases(order_code: Optional[str] = None, auth=Depends(require_ops)):
-    """미국 구매(아마존) 기록 — 고객 개인정보 없음."""
+async def list_us_purchases(order_code: Optional[str] = None, order_id: Optional[int] = None, auth=Depends(require_ops)):
+    """미국 구매(아마존) 기록 — 고객 개인정보 없음. 주문 상세 금액 탭(구매 · 운임비 달러)도 이걸 쓴다 (2026-12-19)."""
     from models.order.us_purchase import UsPurchase
-    qs = UsPurchase.filter(deleted_at=None).prefetch_related("order").order_by("-id")
-    rows = await qs
-    out = [{"id": r.id, "order_code": r.order.code, "platform_order_no": r.platform_order_no, "asin": r.asin,
-            "total_usd": float(r.total_usd) if r.total_usd is not None else None, "status": r.status,
+    qs = UsPurchase.filter(deleted_at=None)
+    if order_id:
+        qs = qs.filter(order_id=order_id)
+    if order_code:
+        qs = qs.filter(order__code=order_code)
+    rows = await qs.prefetch_related("order").order_by("-id")
+    usd = lambda v: float(v) if v is not None else None
+    out = [{"id": r.id, "order_id": r.order_id, "order_code": r.order.code, "platform": r.platform,
+            "platform_order_no": r.platform_order_no, "asin": r.asin,
+            "item_usd": usd(r.item_usd), "ship_usd": usd(r.ship_usd), "tax_usd": usd(r.tax_usd),
+            "total_usd": usd(r.total_usd), "status": r.status,
             "eta": r.eta, "tracking_no": r.tracking_no, "purchased_at": r.purchased_at.isoformat() if r.purchased_at else None}
-           for r in rows if not order_code or r.order.code == order_code]
+           for r in rows]
     return success(items=out)
 
 
@@ -262,6 +269,9 @@ async def add_us_purchase(body: UsPurchaseIn, auth=Depends(require_ops)):
                                 ship_usd=body.ship_usd, tax_usd=body.tax_usd, total_usd=body.total_usd, eta=body.eta,
                                 note=body.note, purchased_at=datetime.now(timezone.utc))
     actor = actor_of(auth)
+    # 추적 기록의 '아마존 구매' 칸 (진행 막대 미국 단계, 2026-12-19)
+    await log_event(o, actor, "purchase_created", f"아마존 구매 {body.platform_order_no} 기록",
+                    {"step": "아마존 구매", "stage": "process", "us_purchase_id": r.id, "total_usd": body.total_usd})
     await restage(o, actor, f"미국 구매(아마존) {body.platform_order_no} 기록")
     return success(id=r.id, order_code=o.code)
 
