@@ -475,6 +475,22 @@ async def bundle_info(keys: set[str]) -> dict[str, dict]:
     return out
 
 
+_PRODUCT_CODE = re.compile(r"(PR-\d{6}-[0-9A-Z]{4})")
+
+
+async def source_of(rows: list) -> dict[int, dict]:
+    """주문별 구매 국가 · 플랫폼 (판매자 코드 앞부분 = 제품 코드) — 목록 · 홈의 '구매 기록 · 아마존' 표시용 (2026-12-19).
+    못 찾으면 비움(화면은 타오바오로 봄)."""
+    from models.product.product import Product
+    codes = {o.id: m.group(1) for o in rows if o.seller_code and (m := _PRODUCT_CODE.match(o.seller_code))}
+    if not codes:
+        return {}
+    ps = {p[0]: (p[1], p[2]) for p in await Product.filter(code__in=list(set(codes.values()))).values_list(
+        "code", "source_country", "source_platform")}
+    return {oid: {"source_country": ps[c][0] or "CN", "source_platform": ps[c][1] or "taobao"}
+            for oid, c in codes.items() if c in ps}
+
+
 async def progress_of(order_ids: list[int]) -> dict[int, dict]:
     """처리 목록의 진행 위치 — 타오바오 구매 / 판매처 발송 / 집운 입고 / 국제 발송 중 지금 칸 (주문마다 가장 앞선 것)."""
     out: dict[int, int] = {}
@@ -514,9 +530,20 @@ async def progress_of(order_ids: list[int]) -> dict[int, dict]:
     # 미국 구매(아마존) — 타오바오 · 집운 칸 대신 미국 칸 (2026-12-19)
     from models.order.us_purchase import UsPurchase
     us: dict[int, str] = {}
+    us_kr: dict[int, tuple] = {}     # 국내 송장
+    us_bl: dict[int, set] = {}       # 발송됐고 통관 전인 B/L (수입신고 할 일)
     for u in await UsPurchase.filter(order_id__in=order_ids, deleted_at=None).exclude(status="cancelled"):
         if US_PROGRESS_STEP.get(u.status, 0) >= US_PROGRESS_STEP.get(us.get(u.order_id), -1):
             us[u.order_id] = u.status
+        if u.kr_tracking_no:
+            us_kr[u.order_id] = (u.kr_courier, u.kr_tracking_no)
+        if u.status in ("shipped", "delivered") and (u.hbl or u.tracking_no) and not u.customs_cleared_at:
+            us_bl.setdefault(u.order_id, set()).add(u.hbl or u.tracking_no)
+    if us_bl:
+        from models.order.import_decl import ImportDeclaration
+        done_bl = set(await ImportDeclaration.filter(deleted_at=None, bl_no__in=[b for v in us_bl.values() for b in v])
+                      .exclude(status="rejected").values_list("bl_no", flat=True))
+        us_bl = {oid: v - done_bl for oid, v in us_bl.items() if v - done_bl}
     for oid in us:
         out.setdefault(oid, 0)
     res = {oid: {"step": s, "label": PROGRESS_STEPS[s], "total": len(PROGRESS_STEPS),
@@ -532,7 +559,9 @@ async def progress_of(order_ids: list[int]) -> dict[int, dict]:
         if oid in jiyun:   # 집운 기록이 있으면 (예외) 타오바오 흐름 그대로
             continue
         n = US_PROGRESS_STEP.get(st, 0)
-        res[oid].update(step=n, label=US_PROGRESS_STEPS[n], total=len(US_PROGRESS_STEPS), us=st, bundle=None)
+        kc, kn = us_kr.get(oid, (None, None))
+        res[oid].update(step=n, label=US_PROGRESS_STEPS[n], total=len(US_PROGRESS_STEPS), us=st, bundle=None,
+                        decl_missing=oid in us_bl, tracking=bool(kn), kr_courier=kc, kr_tracking_no=kn)
     return res
 
 
@@ -1333,7 +1362,8 @@ class OrderService:
         runs = {m: run_dict(await OrderSyncRun.filter(market=m).order_by("-id").first()) for m in MARKETS}
         prog = await progress_of([o.id for o in rows])
         ad = await auto_decide_of(rows)
-        items = [{**order_dict(o), "progress": prog.get(o.id), "auto_decide": ad.get(o.id)} for o in rows]
+        src = await source_of(rows)   # 구매 국가 · 플랫폼 (2026-12-19)
+        items = [{**order_dict(o), **src.get(o.id, {}), "progress": prog.get(o.id), "auto_decide": ad.get(o.id)} for o in rows]
         return {"items": items, "total": total, "page": page, "size": size,
                 "pccc_counts": counts, "last_runs": runs, "poll_minutes": POLL_MINUTES}
 

@@ -19,7 +19,7 @@ DOMESTIC_STATUS = {
 MANUAL_STATUS = ("problem", "cancelled")
 
 # 어디서 생겼나
-DOMESTIC_SOURCE = {"jiyun": "집운 기록", "market": "마켓 주문", "manual": "직접 입력"}
+DOMESTIC_SOURCE = {"jiyun": "집운 기록", "market": "마켓 주문", "manual": "직접 입력", "us": "미국 구매(아마존)"}
 
 # 기록(OrderEvent)에 이전값 → 새값으로 남길 칸 — 배송 조회 단계(track_*)는 많아서 남기지 않는다
 DOMESTIC_TRACKED = (

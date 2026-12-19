@@ -91,4 +91,60 @@ async def refresh_customs(force: bool = False) -> int:
                 j.customs_cleared_at = r["cleared_at"] or now
         await j.save(update_fields=["customs_checked_at", "customs_status", "customs_cleared_at", "updated_at"])
         n += int(bool(changed))
+    try:
+        n += await refresh_us_customs(force)
+    except Exception as e:   # 미국 쪽 실패가 집운 통관 조회를 막지 않게
+        logger.warning(f"미국 통관 조회 실패: {type(e).__name__} {str(e)[:150]}")
+    return n
+
+
+async def refresh_us_customs(force: bool = False) -> int:
+    """미국 구매(아마존) 직배송 통관 조회 (2026-12-19). 아마존 운송장(Apex·ECMS · 한진 등)이 곧 H B/L 인 경우가 많아
+    hbl → tracking_no → kr_tracking_no 순으로 조회해 처음 잡힌 번호를 hbl 로 적는다(수입신고 B/L). 바뀌면 추적 기록 '통관' 한 줄."""
+    from models.order.us_purchase import UsPurchase
+    from models.order.order import MarketOrder
+    from services.order.order_service import actor_of, log_event
+    now = datetime.now(timezone.utc)
+    n = 0
+    qs = UsPurchase.filter(deleted_at=None, status__in=["shipped", "delivered"], customs_cleared_at=None)
+    for u in await qs:
+        nos = [x for x in dict.fromkeys([u.hbl, u.tracking_no, u.kr_tracking_no]) if x]
+        if not nos:
+            continue
+        if not force and u.customs_checked_at and now - u.customs_checked_at < RECHECK:
+            continue
+        if u.shipped_at and now - u.shipped_at > GIVE_UP:
+            continue
+        year = (u.shipped_at or u.purchased_at or now).astimezone(KST).year
+        hit, r = None, None
+        for no in nos:
+            try:
+                r = await cargo_progress(no, year)
+            except Exception as e:
+                logger.warning(f"미국 통관 조회 실패: us={u.id} {type(e).__name__} {str(e)[:150]}")
+                r = None
+                break
+            if r["found"]:
+                hit = no
+                break
+        u.customs_checked_at = now
+        fields_ = ["customs_checked_at", "updated_at"]
+        if hit:
+            new_status = (r["status"] or "조회됨")[:40]
+            changed = new_status != u.customs_status or (r["cleared"] and not u.customs_cleared_at)
+            u.customs_status = new_status
+            if not u.hbl:
+                u.hbl = hit
+                fields_.append("hbl")
+            if r["cleared"]:
+                u.customs_cleared_at = r["cleared_at"] or now
+            fields_ += ["customs_status", "customs_cleared_at"]
+            if changed:
+                n += 1
+                o = await MarketOrder.get(id=u.order_id)
+                await log_event(o, actor_of(None, "poller"), "customs_status",
+                                f"통관 {new_status} (B/L {u.hbl})",
+                                {"step": "통관", "stage": "process", "source": "unipass", "us_purchase_id": u.id,
+                                 "cleared": bool(r["cleared"])})
+        await u.save(update_fields=fields_)
     return n

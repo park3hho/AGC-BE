@@ -329,11 +329,33 @@ async def sync_jiyun(j: JiyunShipment, auth: dict | None) -> None:
         logger.exception(f"국내 배송 기록 동기화 실패: jiyun_id={j.id}")
 
 
+async def sync_us(u, auth: dict | None) -> None:
+    """미국 구매(아마존)의 국내 송장 → 국내 배송 기록 (2026-12-19). 그 뒤는 집운 송장과 같은 길 —
+    배송 조회 · 할 일 'invoice'(마켓 발송처리) · 마켓 원본으로 발송처리 확인."""
+    try:
+        if not u.kr_tracking_no or u.deleted_at or u.status == "cancelled":
+            return
+        actor = actor_of(auth) if auth else SYSTEM
+        order = await MarketOrder.get(id=u.order_id)
+        d, created = await _upsert(order, u.kr_courier, u.kr_tracking_no, "us", actor,
+                                   user_id=(auth or {}).get("user_id"), memo=f"아마존 {u.platform_order_no}")
+        if created:
+            await _refresh_one(d, datetime.now(timezone.utc), True, actor)
+    except Exception:
+        logger.exception(f"국내 배송 기록 동기화 실패: us_purchase_id={u.id}")
+
+
 async def refresh_domestic(force: bool = False) -> int:
     """자동 수집 때 — 빠진 기록 만들기(집운 송장 · 마켓 송장) + 살아 있는 기록 갱신. 반환 = 바뀐 건수."""
     now = datetime.now(timezone.utc)
     # 지운 기록도 넣는다 — 사람이 지운 송장을 자동으로 되살리지 않게
     have = {(d.order_id, d.tracking_no) for d in await DomesticShipment.all().only("order_id", "tracking_no")}
+    # 미국 구매(아마존) 국내 송장 중 기록이 없는 것 (2026-12-19)
+    from models.order.us_purchase import UsPurchase
+    for u in await UsPurchase.filter(deleted_at=None, kr_tracking_no__isnull=False).exclude(status="cancelled"):
+        if u.kr_tracking_no and (u.order_id, u.kr_tracking_no) not in have:
+            await sync_us(u, None)
+            have.add((u.order_id, u.kr_tracking_no))
     # 집운 송장 중 기록이 없는 것
     for j in await JiyunShipment.filter(deleted_at=None, kr_tracking_no__isnull=False).exclude(status="cancelled"):
         if (j.order_id, j.kr_tracking_no) not in have:

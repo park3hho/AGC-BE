@@ -22,6 +22,7 @@ TASK_TYPE = {
     "cancel_followup": ("취소 뒤 환불·재고", "action", 40),
     "purchase": ("타오바오 구매", "action", 50),
     "us_purchase": ("미국 구매 (아마존)", "action", 50),
+    "us_track": ("아마존 배송 확인 (Track package)", "wait", 92),   # 2026-12-19 — 발송 · 운송장 · 국내 송장 읽어 PATCH /ops/us-purchases/{id}
     "jiyun_record": ("사용자 집운 결제 기록", "action", 55),
     "jiyun_pay_notice": ("집운 결제 안내", "action", 60),
     "invoice": ("송장 → 마켓 발송처리", "action", 70),

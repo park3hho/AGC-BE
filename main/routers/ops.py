@@ -244,14 +244,81 @@ async def list_us_purchases(order_code: Optional[str] = None, order_id: Optional
     if order_code:
         qs = qs.filter(order__code=order_code)
     rows = await qs.prefetch_related("order").order_by("-id")
+    return success(items=[_us_dict(r) for r in rows])
+
+
+def _us_dict(r) -> dict:
     usd = lambda v: float(v) if v is not None else None
-    out = [{"id": r.id, "order_id": r.order_id, "order_code": r.order.code, "platform": r.platform,
+    iso = lambda v: v.isoformat() if v else None
+    return {"id": r.id, "order_id": r.order_id, "order_code": r.order.code, "platform": r.platform,
             "platform_order_no": r.platform_order_no, "asin": r.asin,
             "item_usd": usd(r.item_usd), "ship_usd": usd(r.ship_usd), "tax_usd": usd(r.tax_usd),
-            "total_usd": usd(r.total_usd), "status": r.status,
-            "eta": r.eta, "tracking_no": r.tracking_no, "purchased_at": r.purchased_at.isoformat() if r.purchased_at else None}
-           for r in rows]
-    return success(items=out)
+            "total_usd": usd(r.total_usd), "status": r.status, "eta": r.eta,
+            "carrier": r.carrier, "tracking_no": r.tracking_no, "hbl": r.hbl,
+            "shipped_at": iso(r.shipped_at), "delivered_at": iso(r.delivered_at),
+            "customs_status": r.customs_status, "customs_cleared_at": iso(r.customs_cleared_at),
+            "kr_courier": r.kr_courier, "kr_tracking_no": r.kr_tracking_no,
+            "purchased_at": iso(r.purchased_at), "note": r.note}
+
+
+class UsPurchasePatch(BaseModel):
+    """보낸 칸만 바뀜 (2026-12-19). 점검 루틴이 아마존 Your Orders › Track package 를 읽고 부른다."""
+    status: Optional[str] = None          # ordered · shipped · delivered · cancelled
+    carrier: Optional[str] = None         # Apex·ECMS · Hanjin · UPS …
+    tracking_no: Optional[str] = None     # 아마존 Tracking ID
+    hbl: Optional[str] = None             # UNI-PASS H B/L (모르면 비움 — 서버가 tracking_no 로 조회해 채움)
+    eta: Optional[str] = None
+    kr_courier: Optional[str] = None      # core/shipping_config.COURIERS 키 (EPOST · LOTTE · HANJIN …)
+    kr_tracking_no: Optional[str] = None  # 국내 택배 송장 → 국내 배송 기록 · 할 일 'invoice'(마켓 발송처리)
+    note: Optional[str] = None
+
+
+US_STATUS = ("ordered", "shipped", "delivered", "cancelled")
+
+
+@router.patch("/us-purchases/{pid}")
+async def patch_us_purchase(pid: int, body: UsPurchasePatch, auth=Depends(require_ops)):
+    """미국 구매 배송 갱신 — 발송(배송사 · 운송장) · 국내 송장 · 도착 (2026-12-19).
+    바뀐 칸마다 추적 기록 한 줄: shipped → '아마존 배송', kr_tracking_no → 국내 배송 기록(그 뒤 마켓 발송처리 할 일)."""
+    from models.order.us_purchase import UsPurchase
+    from core.shipping_config import COURIERS
+    from services.order.order_service import restage
+    from services.order.domestic_service import sync_us
+    u = await UsPurchase.get_or_none(id=pid, deleted_at=None).prefetch_related("order")
+    if not u:
+        raise HTTPException(status_code=404, detail="미국 구매 기록을 찾지 못했습니다.")
+    data = body.model_dump(exclude_unset=True)
+    if "status" in data and data["status"] not in US_STATUS:
+        raise HTTPException(status_code=400, detail=f"status 는 {', '.join(US_STATUS)} 중 하나입니다.")
+    if data.get("kr_courier") and data["kr_courier"] not in COURIERS:
+        raise HTTPException(status_code=400, detail=f"kr_courier 는 {', '.join(COURIERS)} 중 하나입니다.")
+    now = datetime.now(timezone.utc)
+    changes = {}
+    for k, v in data.items():
+        v = v.strip() if isinstance(v, str) else v
+        if (getattr(u, k) or None) != (v or None):
+            changes[k] = [getattr(u, k), v]
+            setattr(u, k, v or None)
+    if not changes:
+        return success(purchase=_us_dict(u), changed=False)
+    if u.status in ("shipped", "delivered") and not u.shipped_at:
+        u.shipped_at = now
+    if u.status == "delivered" and not u.delivered_at:
+        u.delivered_at = now
+    await u.save()
+    o = u.order
+    actor = actor_of(auth)
+    text = " · ".join(f"{k} {v[1]}" for k, v in changes.items() if k != "note")
+    step = ("국내 배송" if "kr_tracking_no" in changes else
+            "아마존 배송" if u.status in ("shipped", "delivered") and ("status" in changes or "tracking_no" in changes) else None)
+    await log_event(o, actor, "purchase_changed", f"아마존 {u.platform_order_no} — {text or '메모'}"[:300],
+                    {**({"step": step, "stage": "process"} if step else {}), "us_purchase_id": u.id,
+                     "changes": {k: {"from": a, "to": b} for k, (a, b) in changes.items()}})
+    if "status" in changes:
+        await restage(o, actor, f"미국 구매 {u.platform_order_no} {u.status}")
+    if "kr_tracking_no" in changes and u.kr_tracking_no:
+        await sync_us(u, auth)
+    return success(purchase=_us_dict(u), changed=True)
 
 
 @router.post("/us-purchases")

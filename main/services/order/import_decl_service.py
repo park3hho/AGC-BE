@@ -168,6 +168,22 @@ class ImportDeclService:
                                       "customs_status": j.customs_status})
             g["jiyun_ids"].append(j.id)
             g["orders"][o.id] = o
+        # 미국 구매(아마존) 직배송도 구매대행 식품 — 발송돼 운송장(B/L)이 있고 통관 전이면 사전신고 대상 (2026-12-19).
+        #   B/L = UNI-PASS 에서 잡힌 hbl, 없으면 아마존 운송장. 항공 → 신고기관은 인천공항 검사소 (playbooks/us-order-fulfillment.md)
+        from models.order.us_purchase import UsPurchase
+        us_urls: dict[int, list] = {}
+        for u in await UsPurchase.filter(deleted_at=None, status__in=["shipped", "delivered"],
+                                         customs_cleared_at__isnull=True).prefetch_related("order").order_by("id"):
+            bl, o = u.hbl or u.tracking_no, u.order
+            if not bl or o.is_test or o.stage == "cancelled":
+                continue
+            g = by.setdefault(bl, {"bl_no": bl, "jiyun_ids": [], "orders": {}, "dispatched_at": _plain(u.shipped_at),
+                                   "customs_status": u.customs_status, "source": "amazon", "us_purchase_ids": [],
+                                   "bl_confirmed": bool(u.hbl)})
+            g.setdefault("us_purchase_ids", []).append(u.id)
+            g["orders"][o.id] = o
+            if u.asin:
+                us_urls.setdefault(o.id, []).append(f"https://www.amazon.com/dp/{u.asin}")
         if not by:
             return []
         ids = [oid for g in by.values() for oid in g["orders"]]
@@ -185,8 +201,10 @@ class ImportDeclService:
             out.append({
                 "bl_no": g["bl_no"], "jiyun_ids": g["jiyun_ids"], "dispatched_at": g["dispatched_at"],
                 "customs_status": g["customs_status"], "consignee": mask_name(orders[0].receiver_name or ""),
+                "source": g.get("source", "jiyun"), "us_purchase_ids": g.get("us_purchase_ids", []),
+                "bl_confirmed": g.get("bl_confirmed", True),   # 미국: UNI-PASS 에서 잡힌 B/L 인지 (아니면 아마존 운송장 그대로)
                 "orders": [{"id": o.id, "code": o.code, "market": o.market, "stage": o.stage,
                             "product_name": o.product_name, "option_name": o.option_name, "quantity": o.quantity,
-                            "taobao_urls": urls.get(o.id, [])} for o in orders],
+                            "taobao_urls": urls.get(o.id, []), "shipper_urls": us_urls.get(o.id, [])} for o in orders],
             })
         return out

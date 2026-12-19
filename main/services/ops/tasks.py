@@ -86,7 +86,8 @@ async def compute(include_test: bool = False) -> dict:
     from models.order.us_purchase import UsPurchase
     from models.product.product import Product
     us_codes = {p.code for p in await Product.filter(source_country="US").only("code")}
-    us_orders = {o.id for o in real if o.seller_code and o.seller_code.rsplit("-", 1)[0] in us_codes}
+    from services.order.order_service import _PRODUCT_CODE   # 옵션 꼬리 없는 판매자 코드(PR-…-000B)도 맞게 (2026-12-19)
+    us_orders = {o.id for o in real if o.seller_code and (m := _PRODUCT_CODE.match(o.seller_code)) and m.group(1) in us_codes}
     us_buys: dict[int, list] = {}
     for u in (await UsPurchase.filter(order_id__in=ids, deleted_at=None).exclude(status="cancelled") if ids else []):
         us_buys.setdefault(u.order_id, []).append(u)
@@ -112,6 +113,25 @@ async def compute(include_test: bool = False) -> dict:
                 items.append(_task("us_purchase", [o], "미국 구매(아마존) 기록 없음",
                                    f"{o.product_name[:40]} · {o.option_name or ''} ×{o.quantity} — 아마존 구매 뒤 POST /ops/us-purchases 로 기록",
                                    seller_code=o.seller_code))
+            # 아마존 배송 확인 — 발송 전 · 국내 송장 전이면 Track package 를 읽어 PATCH (2026-12-19)
+            for u in us_buys.get(o.id, []):
+                if u.kr_tracking_no or has_invoice(o):
+                    continue
+                if u.status == "ordered":
+                    why, how = "아마존 발송 전", "Track package 에 배송사 · Tracking ID 가 나오면 PATCH {status:shipped, carrier, tracking_no}"
+                else:
+                    why = f"발송됨 · 국내 송장 없음 ({u.carrier or '배송사 모름'} {u.tracking_no or '-'})"
+                    how = ("ECMS·Apex 는 ecmsglobal · 롯데택배 국제조회에서 국내 번호(우체국 60… 등), 한진은 한진 조회 → "
+                           "PATCH {kr_courier, kr_tracking_no} (us-order-fulfillment.md 5절)")
+                items.append(_task("us_track", [o], why, f"아마존 {u.platform_order_no} · {how}",
+                                   target={"kind": "us_purchase", "id": u.id, "code": u.platform_order_no},
+                                   since=_iso(u.shipped_at or u.purchased_at)))
+            # 국내 송장이 있는데 마켓에 안 올라감 → 마켓 발송처리 (집운 송장과 같은 invoice 할 일)
+            for u in us_buys.get(o.id, []):
+                if u.kr_tracking_no and not has_invoice(o) and o.market not in ("shop", "internal"):
+                    items.append(_task("invoice", [o], f"국내 송장 {u.kr_courier or ''} {u.kr_tracking_no} → 마켓 발송처리", None,
+                                       target={"kind": "us_purchase", "id": u.id, "code": u.platform_order_no},
+                                       since=_iso(u.shipped_at)))
             continue
         if o.confirmed and not buys.get(o.id) and not jy.get(o.id):
             stock = []
