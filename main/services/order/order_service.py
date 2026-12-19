@@ -600,6 +600,9 @@ async def upsert_line(line: dict, actor: dict, run) -> str:
             fields["receiver_hash"] = fp
 
     # 단계 = 마켓 상태만이 아니라 타오바오 구매 기록·클레임까지 보고 정한다 (decide_stage)
+    # 11번가 통관부호 미입력(-3215)으로 마켓 발주확인을 못 보내 AGC 에서만 확인 처리한 주문 — 수집이 결제완료(PAID)로 보여도 확인 상태를 되돌리지 않는다 (2026-12-19 사용자)
+    if o.market == "11st" and o.confirmed and o.market_status == "PAID" and fields.get("market_status") == "PAID":
+        fields["confirmed"] = True
     fields["stage"] = decide_stage(fields["stage"], _claim_cancelled(o), await has_purchase(o.id))
     diff = {k: [_fmt(getattr(o, k)), _fmt(fields[k])] for k in TRACKED if k in fields and getattr(o, k) != fields[k]}
     claim_before = (o.claim_type, o.claim_status)
@@ -1481,4 +1484,5 @@ async def send_11st_invoice(order_id: int, courier: str, tracking_no: str, auth:
         await r.save(update_fields=["market_status", "updated_at"])
         await log_event(r, actor, "market_invoice_sent", f"11번가 발송처리 — {courier} {no}", {"received": msg})
     return {"ok": True, "message": msg, "orders": [r.code for r in rows]}
+
 
