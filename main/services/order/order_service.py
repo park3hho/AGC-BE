@@ -1137,9 +1137,17 @@ def amount_of(o: MarketOrder, raw: dict | None) -> dict | None:
     if o.market == "11st":   # 11번가 — 주문 금액 · 결제 금액만 (수수료 · 정산 예정은 정산 API 확인 뒤)
         total = _units(_pick(raw, "ordAmt")) or (o.total_price or 0)
         paid = _units(_pick(raw, "ordPayAmt")) or total
-        disc = max(0, total - paid)
-        return {"total": total, "discount": disc, "discount_market": 0, "discount_seller": disc, "paid": paid, "fee": None,
-                "fee_detail": [], "fee_rate": None, "settlement": None, "estimated": True, "actual": False}
+        # 원본에 부담 주체가 있다: tmallDscPrc = 11번가 부담 할인, sellerDscPrc = 판매자 부담 할인 (2026-12-19 OR-261216-0004: 3,780 전부 11번가 부담)
+        seller = _units(_pick(raw, "sellerDscPrc")) + _units(_pick(raw, "basicDscSellerDfrmAmt")) + _units(_pick(raw, "moCpnDscSellerDfrmAmt"))
+        market = _units(_pick(raw, "tmallDscPrc"))
+        disc = max(0, total - paid) or (market + seller)
+        if disc and not (market or seller):   # 칸이 없으면 차액을 마켓 부담으로 보지 않고 판매자 몫으로 둔다 (이전 동작)
+            seller = disc
+        fee = _units(_pick(raw, "totSelFee")) or None   # 11번가 수수료 · 정산 예정금액은 주문 응답에 같이 온다 (정산 API 확정 전 예정값)
+        stl = _pick(raw, "stlPlnAmt")
+        return {"total": total, "discount": disc, "discount_market": market, "discount_seller": seller, "paid": paid, "fee": fee,
+                "fee_detail": [{"label": "판매", "amount": fee}] if fee else [], "fee_rate": None,
+                "settlement": _units(stl) if stl not in (None, "") else None, "estimated": True, "actual": False}
     # 쿠팡 — 발주서 orderItems 중 이 줄(vendorItemId). 정산 예정은 발주서에 없어 수수료율로 추정, 매출내역이 오면 실제 값
     items = raw.get("orderItems") or []
     oi = next((x for x in items if str(x.get("vendorItemId")) == str(o.market_option_id)), items[0] if items else {})
