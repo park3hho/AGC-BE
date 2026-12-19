@@ -17,10 +17,12 @@ router = APIRouter(prefix="/blacklist", tags=["Blacklist"])
 class BlacklistAdd(BaseModel):
     order_code: str = Field(max_length=30)
     reason: Optional[str] = Field(default=None, max_length=300)
+    severity: Optional[str] = Field(default=None, max_length=2)   # 하·중·상, 없으면 하
 
 
 class BlacklistPatch(BaseModel):
     status: Optional[str] = None
+    severity: Optional[str] = Field(default=None, max_length=2)
     memo: Optional[str] = Field(default=None, max_length=2000)
 
 
@@ -32,7 +34,7 @@ async def list_items(status: Optional[str] = None, page: int = Query(default=1, 
 
 @router.post("")
 async def add(body: BlacklistAdd, auth=Depends(require_ops)):
-    return success(**await svc.add_from_order(body.order_code, body.reason))
+    return success(**await svc.add_from_order(body.order_code, body.reason, body.severity))
 
 
 @router.post("/scan")

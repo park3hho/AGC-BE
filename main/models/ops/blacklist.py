@@ -13,6 +13,7 @@ class CustomerBlacklist(Model):
     status = fields.CharField(max_length=10, default="active", index=True)
     reason = fields.CharField(max_length=300, null=True)
     incidents = fields.JSONField(default=list)
+    severity = fields.CharField(max_length=2, default="하")   # 하·중·상 (2026-12-19 사용자) — 아래 SEVERITY 규칙은 services/ops/blacklist.py
     memo = fields.TextField(null=True)
     released_at = fields.DatetimeField(null=True)
     created_at = fields.DatetimeField(auto_now_add=True)
