@@ -288,8 +288,8 @@ async def prep():
             excl.append({"pid": pid, "name": name, "reason": "옵션 가격 차 있음(양식에 옵션가 열 없음)", "opts": len(opts)}); continue
         if not ORIGIN_CODE.get(d.get("origin")):
             excl.append({"pid": pid, "name": name, "reason": "원산지 코드 없음"}); continue
-        if not opts and not (20000 <= d["price"] <= 150000):
-            excl.append({"pid": pid, "name": name, "reason": "판매가 2만 미만 또는 15만 초과", "price": d["price"]}); continue
+        if not opts and not (10000 <= d["price"] < 150000):
+            excl.append({"pid": pid, "name": name, "reason": "판매가 1만 미만 또는 15만 이상", "price": d["price"]}); continue
         a, g = codes[esm]
         rows.append({
             "pid": pid, "name": name, "esm_cat": esm, "a_cat": a, "g_cat": g, "price": d["price"], "imgs": imgs[:4],
@@ -373,8 +373,8 @@ async def prep_opt():
             if key in sent:
                 continue
             price = d["price"] + o["add"]
-            if price < 20000 or price > 150000:
-                excl.append({"pid": pid, "key": key, "name": pname, "reason": "옵션 가격 2만 미만 또는 15만 초과", "price": price}); continue
+            if price < 10000 or price >= 150000:
+                excl.append({"pid": pid, "key": key, "name": pname, "reason": "옵션 가격 1만 미만 또는 15만 이상", "price": price}); continue
             ob = await ProductOption.get(id=oid)
             nm = opt_title(p.title_ko or p.title_cn, ob, d["options"])
             if nm in used and ob.option2:
@@ -472,6 +472,7 @@ if __name__ == "__main__":
         build(int(a[1]), int(a[2]) if len(a) > 2 and a[2].isdigit() else 500, "mix" if "--mix" in a else False, PREPOPT if "--opt" in a else PREP)
     elif a[0] == "mark":
         mark(int(a[1]), a[2:])
+
 
 
 
