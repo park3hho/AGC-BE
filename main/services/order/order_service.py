@@ -677,6 +677,11 @@ async def upsert_line(line: dict, actor: dict, run) -> str:
                                       line["phone"] or _dec(o.receiver_phone_enc) or "", line["zip"] or o.receiver_zip or "")
             fields["receiver_hash"] = fp
 
+    # 11번가 배송중(SHIPPING) 등 일부 상태별 목록은 상품명·상품번호·판매자코드·주문일·금액 칸을 빼고 준다(12-19 19:06 OR-261216-0004 관찰 — 발송처리 뒤 수집에서 모두 빈칸으로 덮임).
+    # 새 값이 비었는데 저장된 값이 있으면 저장된 값을 지킨다 (배송 기한 ship_due_at 은 정당하게 비워질 수 있어 제외).
+    for key in ("ordered_at", "paid_at", "product_name", "option_name", "seller_code", "market_product_id", "market_option_id", "unit_price", "total_price"):
+        if key in fields and fields[key] in (None, "") and getattr(o, key) not in (None, ""):
+            fields.pop(key)
     # 단계 = 마켓 상태만이 아니라 타오바오 구매 기록·클레임까지 보고 정한다 (decide_stage)
     # 11번가 통관부호 미입력(-3215)으로 마켓 발주확인을 못 보내 AGC 에서만 확인 처리한 주문 — 수집이 결제완료(PAID)로 보여도 확인 상태를 되돌리지 않는다 (2026-12-19 사용자)
     if o.market == "11st" and o.confirmed and o.market_status == "PAID" and fields.get("market_status") == "PAID":
