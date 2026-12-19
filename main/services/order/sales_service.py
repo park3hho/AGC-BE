@@ -16,10 +16,13 @@ from decimal import Decimal
 from models.order.jiyun import JiyunShipment
 from models.order.order import MarketOrder
 from models.order.purchase import TaobaoPurchase
+from models.order.us_purchase import UsPurchase
 from models.product.price_survey import ProductOption
 from models.product.product import Product
 from services.order.order_service import order_dict
 from services.order.stock_service import held_purchase_ids
+from core.pricing_config import CARD_FX_BUFFER
+from services.pricing.exchange_rate_service import ExchangeRateService
 from services.pricing.shipping_service import bundle_option_dict, option_shipping
 
 KST = timezone(timedelta(hours=9))
@@ -56,6 +59,21 @@ async def _estimate(o: MarketOrder, opt_cache: dict, prod_cache: dict) -> tuple[
     return round(buy * EST_FX), (round(Decimal(str(ship)) * EST_FX) if ship is not None else None)
 
 
+async def _us_estimate(o: MarketOrder, opt_cache: dict, usd_fx: Decimal) -> int | None:
+    """미국(아마존) 상품 구매 추정 원화 — 아마존 구매 기록 전. 세트 원가 $ × 달러 환율 × 카드 환차 보정 (shop_calc.usd_cost_krw). 미국 옵션이 아니면 None."""
+    m = SKU_RE.match((o.seller_code or "").strip())
+    if not m or not m.group(2):
+        return None
+    oid = int(m.group(2))
+    if oid not in opt_cache:
+        opt_cache[oid] = await ProductOption.get_or_none(id=oid)
+    opt = opt_cache[oid]
+    if not opt or opt.price_usd is None or Decimal(str(opt.price_usd)) <= 0:
+        return None
+    from services.pricing.shop_calc import usd_cost_krw
+    return int(usd_cost_krw(opt.price_usd, opt.ship_usd, usd_fx, opt.set_qty, opt.item_ship_usd) * max(1, o.quantity or 1))
+
+
 class SalesService:
     @staticmethod
     async def summary(date_from: date | None, date_to: date | None) -> dict:
@@ -71,6 +89,14 @@ class SalesService:
         for j in await JiyunShipment.filter(order_id__in=ids, deleted_at=None):
             jiyuns[j.order_id].append(j)
         opt_cache, prod_cache = {}, {}
+        # 미국(아마존) 구매 — 타오바오 구매·집운 기록이 없고 달러로 기록된다. 구매 = 아마존 합계 $ × 달러 환율 × 카드 환차 보정, 집운은 없음 (2026-12-20 12/19 이익이 부풀려 보이던 문제)
+        us_by = defaultdict(list)
+        for u in await UsPurchase.filter(order_id__in=ids, deleted_at=None):
+            if u.status != "cancelled":
+                us_by[u.order_id].append(u)
+        usd_fx = await ExchangeRateService.current_usd()
+        from services.pricing.us_set import rule as us_rule
+        await us_rule()
         held = await held_purchase_ids()   # 집운 재고로 보관 중인 구매 — 취소 주문 손실로 안 셈 (2026-11-18)
 
         for o in orders:
@@ -100,12 +126,22 @@ class SalesService:
                 ps = [p for p in ps if p.refund_status != "success" and "退款成功" not in (p.memo or "")]
                 purchase = sum(p.charged_krw or 0 for p in ps)
                 jiyun = sum(j.charged_krw or 0 for j in js)
-                if not ps or not js:
+                us = us_by.get(o.id, [])
+                if us:   # 아마존 구매 기록 있음 — 실제 값
+                    purchase = sum(round(Decimal(str(u.total_usd or 0)) * usd_fx * CARD_FX_BUFFER) for u in us)
+                    jiyun = 0
+                    est_flags.append("card")
+                elif not ps and not js and (ue := await _us_estimate(o, opt_cache, usd_fx)) is not None:   # 미국 옵션인데 아직 구매 전 — 추정
+                    purchase, jiyun = ue, 0
+                    est_flags += ["purchase", "jiyun"]
+                elif not ps or not js:
                     eb, ej = await _estimate(o, opt_cache, prod_cache)
                     if not ps and eb is not None:
                         purchase, _ = eb, est_flags.append("purchase")
                     if not js and ej is not None:
                         jiyun, _ = ej, est_flags.append("jiyun")
+                    elif not js and ej is None:   # 집운비 추정도 못 구함(무게·규격 없음) — 0원으로 두되 추정 표시 (이익이 부풀어 보임, 2026-12-20 11번가 웨이룽)
+                        est_flags.append("jiyun")
                 if any((p.charged_status or "none") == "none" for p in ps):
                     est_flags.append("card")
             profit = settle - purchase - jiyun
