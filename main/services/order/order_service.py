@@ -15,7 +15,7 @@ from tortoise.exceptions import IntegrityError
 from tortoise.expressions import Q
 
 from core.account_crypto import decrypt_secret, encrypt_secret
-from core.settle_config import FAST_SETTLE_ENABLED, FAST_SETTLE_LAG_DAYS, FAST_SETTLE_RATE_PCT, FAST_SETTLE_SINCE
+from core.settle_config import FAST_SETTLE_ENABLED, FAST_SETTLE_LAG_DAYS, FAST_SETTLE_RATE_PCT, FAST_SETTLE_SINCE, shop_settle_date
 from models.order.order import MarketOrder, OrderEvent, OrderSyncRun
 from models.order.jiyun import JiyunShipment
 from models.order.purchase import TaobaoPurchase
@@ -364,6 +364,9 @@ async def issue_code(o: MarketOrder, actor: dict, run=None) -> str:
 # ------------------------------------------------------------ 단계 판정 (2026-10-27)
 STAGE_LABEL = {"received": "접수", "processing": "처리", "done": "완료", "cancelled": "취소"}
 PROGRESS_STEPS = ("타오바오 구매", "판매처 발송", "집운 입고", "국제 발송")
+# 미국(아마존) 직배송 — 집운 창고를 안 거친다. us_purchase.status 로 칸을 정한다 (2026-12-19)
+US_PROGRESS_STEPS = ("아마존 구매", "아마존 배송", "배송 완료")
+US_PROGRESS_STEP = {"ordered": 0, "shipped": 1, "delivered": 2}
 
 
 def market_stage(o_or_line) -> str:
@@ -508,7 +511,15 @@ async def progress_of(order_ids: list[int]) -> dict[int, dict]:
     keys = dict(await MarketOrder.filter(id__in=list(out)).values_list("id", "bundle_key"))
     binfo = await bundle_info({k for k in keys.values() if k})
     bundle_of = lambda oid: (b if (b := binfo.get(keys.get(oid))) and b["size"] > 1 else None)
-    return {oid: {"step": s, "label": PROGRESS_STEPS[s], "total": len(PROGRESS_STEPS),
+    # 미국 구매(아마존) — 타오바오 · 집운 칸 대신 미국 칸 (2026-12-19)
+    from models.order.us_purchase import UsPurchase
+    us: dict[int, str] = {}
+    for u in await UsPurchase.filter(order_id__in=order_ids, deleted_at=None).exclude(status="cancelled"):
+        if US_PROGRESS_STEP.get(u.status, 0) >= US_PROGRESS_STEP.get(us.get(u.order_id), -1):
+            us[u.order_id] = u.status
+    for oid in us:
+        out.setdefault(oid, 0)
+    res = {oid: {"step": s, "label": PROGRESS_STEPS[s], "total": len(PROGRESS_STEPS),
                   "jiyun": oid in jiyun, "tracking": oid in tracking,
                   # 집운 묶음 (2026-11-11) — 2건 이상일 때만. ready 가 아니면 '집운 결제' 대신 기다림
                   "bundle": bundle_of(oid),
@@ -516,7 +527,13 @@ async def progress_of(order_ids: list[int]) -> dict[int, dict]:
                   # 창고에 들어왔는데 어느 집운에도 안 묶인 소포가 있음 — 상자가 나눠 온 주문의 두 번째 상자 (2026-11-11)
                   "jiyun_pending": bool(arrived_parcels.get(oid, set()) - paid_parcels.get(oid, set())) if oid in jiyun else False,
                   "kr_courier": tracking.get(oid, (None, None))[0], "kr_tracking_no": tracking.get(oid, (None, None))[1]}
-            for oid, s in out.items()}
+           for oid, s in out.items()}
+    for oid, st in us.items():
+        if oid in jiyun:   # 집운 기록이 있으면 (예외) 타오바오 흐름 그대로
+            continue
+        n = US_PROGRESS_STEP.get(st, 0)
+        res[oid].update(step=n, label=US_PROGRESS_STEPS[n], total=len(US_PROGRESS_STEPS), us=st, bundle=None)
+    return res
 
 
 async def _shop_decided(o: MarketOrder, line: dict, actor: dict, run) -> None:
@@ -534,6 +551,17 @@ async def _shop_decided(o: MarketOrder, line: dict, actor: dict, run) -> None:
     by = (line.get("raw") or {}).get("purchase_confirmed_by")
     await log_event(o, actor, "purchase_decided", f"자사몰 구매확정 — {o.settle_recognized_on} ({'자동 확정' if by == 'auto' else '고객 확정'})" + run_suffix(run),
                     {**run_tag(run), "confirmed_by": by, "recognized_on": o.settle_recognized_on.isoformat()}, run)
+
+async def shop_settle_fill(o: MarketOrder, provider: str | None) -> bool:
+    """자사몰 PG 정산(예정)일을 결제일·PG 로 채운다 (2026-12-19 — 자사몰 구매확정 뒤 정산일이 비어 있던 문제). 바뀌면 True."""
+    if o.market != "shop" or o.is_test or not o.paid_at:
+        return False
+    d = shop_settle_date(provider, o.paid_at.astimezone(KST).date())
+    if d is None or o.settlement_date == d:
+        return False
+    o.settlement_date = d
+    await o.save(update_fields=["settlement_date", "updated_at"])
+    return True
 
 async def upsert_line(line: dict, actor: dict, run) -> str:
     """반환: created · changed · same."""
@@ -614,6 +642,7 @@ async def upsert_line(line: dict, actor: dict, run) -> str:
     await o.save()
     if line["market"] == "shop":
         await _shop_decided(o, line, actor, run)
+        await shop_settle_fill(o, (line.get("raw") or {}).get("provider"))
     if not diff and not receiver_changed:
         return "same"
     data = {**run_tag(run), "diff": diff}
@@ -1169,7 +1198,12 @@ def settle_info(o: MarketOrder) -> dict | None:
         else:
             stage = "delivered"
     elif o.market == "shop":   # 자사몰: 고객 확정 또는 배송완료 10일 뒤 자동 확정 → 구매확정일이 있으면 정산 대기 (2026-12-12)
-        stage = "decided" if o.settle_recognized_on else "delivered"
+        # PG 는 결제일 기준으로 정산일(settlement_date)에 보낸다 — 그날이 지나면 정산완료 (2026-12-19)
+        if o.settlement_date and today >= o.settlement_date:
+            stage = "paid"
+            out["paid_on"] = out["paid_on"] or out["due_on"]
+        else:
+            stage = "decided" if o.settle_recognized_on else "delivered"
     else:
         stage = "delivered"
     return {**out, "stage": stage}

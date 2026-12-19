@@ -16,3 +16,45 @@ FAST_SETTLE_LAG_DAYS = 1         # 구매확정(매출인식) 다음 날 입금
 #   12-05 구매확정 건은 예상 입금일 12/6 에 빠른정산 입금이 없었음(가입 12/5 시점 신청 진행중). 가입일을 더 정확히 알게 되면 이 한 줄만 바꾼다.
 from datetime import date
 FAST_SETTLE_SINCE = date(2026, 12, 7)
+
+
+# 자사몰 결제대행(PG) 정산일 (2026-12-19) — 자사몰은 PG 가 결제일 기준으로 모아서 한 번에 보낸다 (구매확정과 상관없음).
+#   portone = 포트원 → NHN KCP 카드: 월 1회, 결제한 달의 다음 달 8일 (KCP 계약 11-03 · 11월분 27,800원 → 12-08 26,822원 입금 확인)
+#   kakao   = 카카오페이 단건결제: 월 정산 M+5영업일 = 결제한 달의 다음 달 5번째 영업일 (카카오페이 계약 안내 11-17)
+#   naver   = 네이버페이: 아직 가맹 전 — 정산일 없음
+#   8일이 주말·공휴일이면 다음 영업일로 본다(추정 — 실제 입금일이 다르면 여기만 고친다).
+from datetime import date as _date, timedelta as _td
+
+SHOP_PG_SETTLE = {"portone": ("day", 8), "kakao": ("bizday", 5)}
+SHOP_PG_FEE_PCT = {"portone": 3.52, "kakao": 3.52}      # 3.2% + 부가세 (영중소 우대) — 예상 정산액용
+KR_HOLIDAYS = {
+    _date(2026, 12, 25), _date(2027, 1, 1), _date(2027, 2, 6), _date(2027, 2, 7), _date(2027, 2, 8), _date(2027, 2, 9),
+    _date(2027, 3, 1), _date(2027, 3, 3), _date(2027, 5, 5), _date(2027, 5, 13), _date(2027, 6, 6), _date(2027, 8, 15), _date(2027, 8, 16),
+    _date(2027, 9, 14), _date(2027, 9, 15), _date(2027, 9, 16), _date(2027, 10, 3), _date(2027, 10, 4), _date(2027, 10, 9),
+    _date(2027, 10, 11), _date(2027, 12, 25),
+}
+
+
+def _biz(d: _date) -> bool:
+    return d.weekday() < 5 and d not in KR_HOLIDAYS
+
+
+def shop_settle_date(provider: str | None, paid_on: _date | None) -> _date | None:
+    """자사몰 주문의 PG 정산(예정)일 — 결제일(KST) 기준. 규칙이 없는 PG 면 None."""
+    rule = SHOP_PG_SETTLE.get((provider or "").lower())
+    if not rule or not paid_on:
+        return None
+    first = _date(paid_on.year + (paid_on.month == 12), paid_on.month % 12 + 1, 1)
+    kind, n = rule
+    if kind == "day":
+        d = first.replace(day=n)
+        while not _biz(d):
+            d += _td(days=1)
+        return d
+    d, cnt = first, 0
+    while True:
+        if _biz(d):
+            cnt += 1
+            if cnt == n:
+                return d
+        d += _td(days=1)
