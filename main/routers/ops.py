@@ -265,4 +265,43 @@ async def add_us_purchase(body: UsPurchaseIn, auth=Depends(require_ops)):
     await restage(o, actor, f"미국 구매(아마존) {body.platform_order_no} 기록")
     return success(id=r.id, order_code=o.code)
 
+class AutoMemoIn(BaseModel):
+    key: str
+    text: Optional[str] = None   # 비우면 그 key 한 줄을 지운다
+
+
+@router.post("/orders/{order_id}/memo-auto")
+async def order_memo_auto(order_id: int, body: AutoMemoIn, auth=Depends(require_ops)):
+    """비고(자동 기입) 한 줄 추가·갱신·삭제 — 루틴·서버용. 같은 key 는 한 줄 (2026-12-19)."""
+    from services.order.order_service import add_auto_memo, clear_auto_memo
+    o = await MarketOrder.get_or_none(id=order_id)
+    if not o:
+        raise HTTPException(status_code=404, detail="고객 주문을 찾지 못했습니다.")
+    if body.text:
+        await add_auto_memo(o, body.key, body.text, "agent")
+    else:
+        await clear_auto_memo(o, body.key)
+    return success(memo_auto=o.memo_auto)
+
+@router.post("/orders/{order_id}/local-confirm")
+async def order_local_confirm(order_id: int, auth=Depends(require_ops)):
+    """11번가 발주확인이 통관부호 미입력(-3215)으로 막혔고 고객 답장 부호를 AGC 에 저장해 검증(ok)까지 끝낸 주문 —
+    AGC 에서만 확인 처리하고 비고(자동)에 남긴다. 마켓 상태는 결제완료 그대로(고객 무료 취소 가능). 2026-12-19 사용자 지시."""
+    o = await MarketOrder.get_or_none(id=order_id)
+    if not o:
+        raise HTTPException(status_code=404, detail="고객 주문을 찾지 못했습니다.")
+    if o.market != "11st" or o.market_status != "PAID":
+        raise HTTPException(status_code=409, detail="11번가 결제완료 주문만 됩니다.")
+    if o.pccc_status != "ok":
+        raise HTTPException(status_code=409, detail="통관부호 검증이 ok 가 아닙니다. 먼저 저장·검증해 주세요.")
+    from services.order.order_service import add_auto_memo
+    before = o.confirmed
+    o.confirmed = True
+    await o.save(update_fields=["confirmed", "updated_at"])
+    await log_event(o, actor_of(auth), "market_confirmed",
+                    "11번가 발주확인 못 보냄(-3215) — 고객 답장 통관부호(검증 일치)로 AGC 에서만 확인 처리. 마켓은 결제완료 그대로",
+                    {"local_only": True, "changes": {"confirmed": {"from": before, "to": True}}})
+    await add_auto_memo(o, "local_confirm_11st",
+                        "11번가 발주확인 못 보냄(-3215 통관부호 칸 없음) — 고객 문자 답장 통관부호(관세청 일치)로 AGC에서만 확인 처리. 마켓은 결제완료 그대로라 고객 무료 취소 가능", "agent")
+    return success(code=o.code, confirmed=True)
 

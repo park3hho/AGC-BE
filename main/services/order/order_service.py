@@ -1067,6 +1067,23 @@ def amount_of(o: MarketOrder, raw: dict | None) -> dict | None:
             "settlement": o.settlement_actual if actual else total - fee - seller, "estimated": not actual, "actual": actual}
 
 
+async def add_auto_memo(o: MarketOrder, key: str, text: str, by: str = "auto") -> bool:
+    """비고(자동 기입) 한 줄 — 같은 key 면 내용만 갈아 끼운다. 사람이 적는 memo_manual 과 섞지 않는다 (2026-12-19)."""
+    rows = [r for r in (o.memo_auto or []) if r.get("key") != key]
+    rows.append({"key": key, "text": text, "at": datetime.now(timezone.utc).isoformat(), "by": by})
+    o.memo_auto = rows
+    await o.save(update_fields=["memo_auto", "updated_at"])
+    return True
+
+
+async def clear_auto_memo(o: MarketOrder, key: str) -> bool:
+    rows = [r for r in (o.memo_auto or []) if r.get("key") != key]
+    if len(rows) == len(o.memo_auto or []):
+        return False
+    o.memo_auto = rows
+    await o.save(update_fields=["memo_auto", "updated_at"])
+    return True
+
 def order_dict(o: MarketOrder) -> dict:
     phone, pccc, contact = _dec(o.receiver_phone_enc), _dec(o.pccc_enc), _dec(o.contact_phone_enc)
     from services.order.pccc import mask_pccc
@@ -1090,6 +1107,7 @@ def order_dict(o: MarketOrder) -> dict:
         "settlement_date": o.settlement_date.isoformat() if o.settlement_date else None,
         "settle": settle_info(o),
         "bundle_key": o.bundle_key,
+        "memo_manual": o.memo_manual, "memo_auto": o.memo_auto or [],
     }
 
 
@@ -1484,5 +1502,7 @@ async def send_11st_invoice(order_id: int, courier: str, tracking_no: str, auth:
         await r.save(update_fields=["market_status", "updated_at"])
         await log_event(r, actor, "market_invoice_sent", f"11번가 발송처리 — {courier} {no}", {"received": msg})
     return {"ok": True, "message": msg, "orders": [r.code for r in rows]}
+
+
 
 

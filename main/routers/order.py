@@ -187,3 +187,22 @@ async def set_bundle(order_id: int, body: BundleBody, auth=Depends(require_featu
         raise
     except Exception as e:
         raise _fail("집운 묶음 변경", e)
+
+class MemoBody(BaseModel):
+    memo_manual: Optional[str] = Field(default=None, max_length=2000)
+
+
+@router.patch("/{order_id}/memo")
+async def patch_memo(order_id: int, body: MemoBody, auth=Depends(require_feature(Feature.ORDER))):
+    """비고(직접 기입) 저장 — 자동 기입(memo_auto)은 건드리지 않는다 (2026-12-19)."""
+    from models.order.order import MarketOrder
+    from services.order.order_service import log_event, actor_of
+    o = await MarketOrder.get_or_none(id=order_id)
+    if not o:
+        raise HTTPException(status_code=404, detail="주문을 찾지 못했습니다.")
+    before = o.memo_manual
+    o.memo_manual = (body.memo_manual or "").strip() or None
+    await o.save(update_fields=["memo_manual", "updated_at"])
+    await log_event(o, actor_of(auth), "memo", "비고(직접) 수정", {"changes": {"memo_manual": {"from": bool(before), "to": bool(o.memo_manual)}}})
+    return success(**await OrderService.get(order_id))
+
