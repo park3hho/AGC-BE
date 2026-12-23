@@ -15,6 +15,8 @@ ALERT_LEVEL = {"info": "알림", "action": "할 일", "blocked": "막힘"}
 # 할 일 종류 — (라벨, group, priority). group: action 지금 할 일 · wait 기다림(확인만)
 TASK_TYPE = {
     "claim": ("클레임 확인", "action", 10),
+    "pccc_ask": ("고객에게 통관부호 문자 보내기", "action", 12),     # 2026-12-23 — 통관부호 불일치·없음 → 폰으로 문자 (pccc-ask.md)
+    "pccc_track": ("통관부호 답장 확인 (폰 문자함)", "action", 13),   # 2026-12-23 — 문자 보낸 뒤 답장 올 때까지 매 회차 읽기
     "confirm": ("발주확인", "action", 20),
     "naver_delay": ("네이버 발송지연", "action", 25),
     "import_decl": ("수입신고 내기", "action", 30),

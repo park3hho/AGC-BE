@@ -99,6 +99,18 @@ async def compute(include_test: bool = False) -> dict:
             items.append(_task("claim", [o], f"{o.claim_type} {o.claim_status or ''}".strip(),
                                o.claim_reason, since=_iso(o.claim_at)))
             continue
+        # 통관부호 불일치·없음 → 고객에게 문자(pccc_ask) → 답장 확인(pccc_track) → 저장(ok) 뒤에야 구매 (2026-12-23, pccc-ask.md)
+        pccc_hold = o.pccc_status in ("mismatch", "missing")
+        if pccc_hold:
+            asked = next((r for r in (o.memo_auto or []) if r.get("key") == "pccc_ask"), None)
+            if not asked:
+                items.append(_task("pccc_ask", [o], f"통관부호 {'불일치' if o.pccc_status == 'mismatch' else '없음'} — 고객 문자로 물어보기",
+                                   (o.pccc_message or "")[:120] + " · 폰 문자(pccc-ask.md) 보낸 뒤 POST /ops/orders/{id}/memo-auto {key:pccc_ask}",
+                                   since=_iso(o.paid_at or o.ordered_at)))
+            else:
+                items.append(_task("pccc_track", [o], "문자 보냄 — 고객 답장 기다리는 중",
+                                   f"보낸 시각 {_kst(datetime.fromisoformat(asked['at'])) if asked.get('at') else '-'} · 폰 문자함에서 답장 읽고 POST /ops/orders/{{id}}/pccc-manual (ok 되면 구매)",
+                                   since=asked.get("at")))
         if o.stage == "received" and not o.confirmed:
             items.append(_task("confirm", [o], "발주확인 전 (고객이 바로 취소할 수 있음)", f"{o.market} · {o.product_name[:40]}",
                                since=_iso(o.paid_at or o.ordered_at)))
@@ -108,6 +120,8 @@ async def compute(include_test: bool = False) -> dict:
                 continue
             items.append(_task("naver_delay", [o], "네이버 발송지연(OVERSEA_DELIVERY) 아직 안 함",
                                "결제일+6영업일(연휴 2주 전~연휴 끝은 +연휴 일수, ops-check.md)로 1회 — 끝나면 POST /ops/orders/{id}/mark {delay_requested_at}"))
+        if pccc_hold:   # 통관부호가 맞을 때까지 구매 할 일은 만들지 않는다
+            continue
         if o.confirmed and o.id in us_orders:   # 미국 구매 상품 — 타오바오가 아니라 아마존 (2026-12-19)
             if not us_buys.get(o.id) and not jy.get(o.id):
                 items.append(_task("us_purchase", [o], "미국 구매(아마존) 기록 없음",
@@ -341,7 +355,7 @@ async def compute(include_test: bool = False) -> dict:
 
 # ------------------------------------------------------------ 회차 모드 (비용 줄이기, 2026-11-19 Manager2·사용자 "ㅇㅋ")
 # 루틴은 회차 맨 앞에서 GET /ops/check-mode 를 부르고, full 일 때만 플레이북을 읽고 정식 점검을 한다.
-URGENT_TYPES = ("claim", "confirm", "naver_delay", "import_decl", "cancel_followup", "purchase", "us_purchase",
+URGENT_TYPES = ("claim", "pccc_ask", "pccc_track", "confirm", "naver_delay", "import_decl", "cancel_followup", "purchase", "us_purchase",
                 "jiyun_pay_notice", "invoice", "jiyun_record")
 US_TRACK_H = (9, 13, 17, 21)   # 아마존 발송 전 주문의 Track package 확인 회차 (KST)
 RUN_EVERY_MIN = 120      # 루틴 간격 (12-10 사용자: 2시간마다, 낮 07·09·11·13·15·17·19·21시에만 — 밤에는 돌리지 않음)
