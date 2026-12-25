@@ -16,7 +16,7 @@ from core.permissions import Feature
 from core.response_utils import success
 from models.order.bundle import JiyunBundle
 from models.order.order import MarketOrder
-from schemas.ops import AlertIn, AlertPatch, BundleNoticeIn, CnSyncIn, JiyunSyncIn, OrderMarkIn, TaobaoHealthIn
+from schemas.ops import AddrCleanIn, AlertIn, AlertPatch, BundleNoticeIn, CnSyncIn, JiyunSyncIn, OrderMarkIn, TaobaoHealthIn
 from services.ops import alerts as alert_service
 from services.ops import tasks as task_service
 from services.ops.deadline import STAGES
@@ -404,3 +404,50 @@ async def order_pccc_manual(order_id: int, body: PcccManualIn, auth=Depends(requ
     o = await run_pccc_check(o, actor_of(auth), body.reason or "통관부호 직접 입력(Manual)")
     return success(code=o.code, pccc_input=o.pccc_input, pccc_status=o.pccc_status, message=o.pccc_message)
 
+
+
+def _addr_norm(v: Optional[str]) -> str:
+    import re
+    return re.sub(r"[\s.\-·,()*]", "", str(v or "")).lower()
+
+
+@router.post("/addr-clean")
+async def addr_clean(body: AddrCleanIn, auth=Depends(require_ops)):
+    """타오바오 주소록 정리 판정 (2026-12-25, 진행 중 고객 주소가 같이 지워지던 사고 수정).
+    루틴이 주소록에서 읽은 행(번호·이름·우편번호)을 보내면 서버가 지워도 되는 행 번호만 돌려준다. 응답에 이름·주소는 없다(번호만).
+    지워도 되는 행 = 이름이 배송완료·취소 주문의 수취인과 같고, 진행 중(received·processing) 주문의 수취인 이름과도 우편번호와도 겹치지 않는 행.
+    그 밖의 행(처음 보는 이름 · 이름 없음 · 진행 중과 이름 또는 우편번호가 같음)은 전부 남긴다."""
+    try:
+        orders = await MarketOrder.all().values("stage", "receiver_name", "receiver_zip")
+        live_names, live_zips, fin_names = set(), set(), set()
+        for o in orders:
+            n, z = _addr_norm(o["receiver_name"]), _addr_norm(o["receiver_zip"])
+            if o["stage"] in ("received", "processing"):
+                if n:
+                    live_names.add(n)
+                if z:
+                    live_zips.add(z)
+            elif o["stage"] in ("done", "cancelled") and n:
+                fin_names.add(n)
+        delete, keep = [], {}
+        for r in body.rows:
+            n, z = _addr_norm(r.name), _addr_norm(r.zip)
+            if not n:
+                keep[r.i] = "no_name"
+            elif n in live_names:
+                keep[r.i] = "live_name"
+            elif z and z in live_zips:
+                keep[r.i] = "live_zip"
+            elif n not in fin_names:
+                keep[r.i] = "unknown"
+            else:
+                delete.append(r.i)
+        reasons: dict = {}
+        for v in keep.values():
+            reasons[v] = reasons.get(v, 0) + 1
+        return success(delete=sorted(delete), keep_count=len(keep), keep_reasons=reasons,
+                       live_names=len(live_names), live_zips=len(live_zips))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _fail("주소록 정리 판정", e)

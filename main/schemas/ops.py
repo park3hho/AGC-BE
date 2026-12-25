@@ -95,3 +95,13 @@ class TaobaoHealthIn(BaseModel):
     """타오바오 호출 기록 여러 줄 (2026-12-10) — kind: jiyun_list·jiyun_detail·cn_header·cn_inbound·cn_consign·page_open·warning."""
     rows: list[dict] = Field(default_factory=list, max_length=200)
     source: str = Field(default="routine", max_length=10)
+
+
+class AddrRow(BaseModel):
+    i: int = Field(ge=0, le=1000)                # 주소록 화면에서 읽은 행 번호(루틴이 정함)
+    name: Optional[str] = Field(default=None, max_length=100)
+    zip: Optional[str] = Field(default=None, max_length=20)
+
+
+class AddrCleanIn(BaseModel):
+    rows: list[AddrRow] = Field(default_factory=list, max_length=500)
