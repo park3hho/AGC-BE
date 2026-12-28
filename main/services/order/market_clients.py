@@ -103,8 +103,16 @@ async def naver_settle_case(product_order_id: str) -> list[dict]:
     """건별 정산 내역 — 상품주문 1건의 정산 기준일·예정일·완료일·정산 예정 금액 (2026-11-11)."""
     token = await _naver_auth()
     q = urllib.parse.urlencode({"productOrderId": product_order_id, "pageNumber": 1, "pageSize": 20})
-    data = await http("GET", f"{NAVER_BASE}/v1/pay-settle/settle/case?{q}", {"Authorization": f"Bearer {token}"})
-    return data.get("elements") or []
+    # 연달아 부르면 429(호출 한도) — 2초 → 5초 기다렸다 다시 (2026-12-28: 11건 중 7건이 429로 빠져 정산완료가 안 잡힘)
+    for wait in (2, 5, None):
+        try:
+            data = await http("GET", f"{NAVER_BASE}/v1/pay-settle/settle/case?{q}", {"Authorization": f"Bearer {token}"})
+            return data.get("elements") or []
+        except MarketApiError as e:
+            if wait is None or "429" not in str(e):
+                raise
+            await asyncio.sleep(wait)
+    return []
 
 
 # ---------------------------------------------------------------- 쿠팡

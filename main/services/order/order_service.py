@@ -812,7 +812,9 @@ async def apply_naver_settle(actor: dict, run, force: bool = False) -> int:
         return 0
     _naver_settle_last["at"] = now
     changed = 0
-    for o in await MarketOrder.filter(market="naver", is_test=False, market_status="PURCHASE_DECIDED", settle_paid_on__isnull=True):
+    for i, o in enumerate(await MarketOrder.filter(market="naver", is_test=False, market_status="PURCHASE_DECIDED", settle_paid_on__isnull=True)):
+        if i:
+            await asyncio.sleep(0.5)   # 건별 조회를 연달아 부르면 429 — 간격을 둔다 (2026-12-28)
         try:
             data = await mc.naver_settle_case(o.line_no)
         except mc.MarketApiError as e:
