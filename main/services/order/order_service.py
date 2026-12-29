@@ -1143,8 +1143,9 @@ def amount_of(o: MarketOrder, raw: dict | None) -> dict | None:
         seller = _units(_pick(raw, "sellerDscPrc")) + _units(_pick(raw, "basicDscSellerDfrmAmt")) + _units(_pick(raw, "moCpnDscSellerDfrmAmt"))
         market = _units(_pick(raw, "tmallDscPrc"))
         disc = max(0, total - paid) or (market + seller)
-        if disc and not (market or seller):   # 칸이 없으면 차액을 마켓 부담으로 보지 않고 판매자 몫으로 둔다 (이전 동작)
-            seller = disc
+        # 부담 칸이 없으면 어느 쪽으로도 넣지 않는다 (판매자 부담으로 보던 동작 제거, 2026-12-29)
+        # 11번가 부담 할인의 20% 는 정산 예정(stlPlnAmt)에 이미 빠져 있다: totSelFee = 판매가×15% − 할인×80%, stlPlnAmt = 판매가 − 할인 − totSelFee
+        # (2026-12-29 주문 7건 1원까지 일치 · 11번가 판매자 FAQ 364 '할인금액의 최대 20%만 판매자 부담') → 이익 계산에서 할인을 또 빼지 않는다
         fee = _units(_pick(raw, "totSelFee")) or None   # 11번가 수수료 · 정산 예정금액은 주문 응답에 같이 온다 (정산 API 확정 전 예정값)
         stl = _pick(raw, "stlPlnAmt")
         return {"total": total, "discount": disc, "discount_market": market, "discount_seller": seller, "paid": paid, "fee": fee,
