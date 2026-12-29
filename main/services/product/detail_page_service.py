@@ -223,7 +223,7 @@ def build_template(p: Product, options: list[ProductOption]) -> dict:
             "photo_url": hero_photo,
         },
         "points": {
-            "title": "이런 음료예요",
+            "title": "",   # S2 제목은 비움 — POINT 라벨 + 명사구 리드 (2026-12-29 사용자 규칙)
             "lead": "[[어떤 분께 맞는지 한 줄]]",
             "items": [
                 {"title": "[[포인트]]", "desc": "[[설명]]", "big": "", "big_unit": "", "photo_url": None}
