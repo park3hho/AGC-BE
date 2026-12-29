@@ -35,7 +35,7 @@ async def list_orders(
     market: Optional[Market] = None,
     pccc: Optional[Literal["ok", "mismatch", "missing", "error", "pending"]] = None,
     page: int = Query(default=1, ge=1),
-    size: int = Query(default=50, ge=1, le=200),
+    size: int = Query(default=50, ge=1, le=2000),   # 화면이 단계 전체를 한 번에 받아 칩 개수·합계를 센다 (200 상한이면 완료 261건 중 200건만 세던 문제, 2026-12-29)
     q: Optional[str] = Query(default=None, max_length=60),   # 자사 코드(OR-…) · 마켓 주문번호 검색
     include_test: bool = Query(default=False),               # 테스트 주문도 같이 (기본은 빼고 줌 — 2026-11-04)
     auth=Depends(require_feature(Feature.ORDER)),
