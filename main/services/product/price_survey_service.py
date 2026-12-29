@@ -73,6 +73,15 @@ async def _get_alive(survey_id: int) -> PriceSurvey:
     return s
 
 
+async def _refresh_unless_backup(s: PriceSurvey, conn) -> None:
+    """차순위(priority 2 이상) 조사 = 대체 구매처 기록이라 현재 원가를 건드리지 않는다 (2026-12-29).
+    현재 원가가 1순위 조사 값과 다르게 고쳐져 있는 제품(예: PR-261030-0028 조사 ¥19.90 · 현재 ¥9.90)에서
+    대체 구매처를 등록하면 옛 조사 값으로 되돌아가던 것을 막는다. 1순위 조사가 없는 제품은 예전처럼 맞춘다."""
+    if s.priority > 1 and await PriceSurvey.filter(product_id=s.product_id, deleted_at=None, priority=1).using_db(conn).exists():
+        return
+    await refresh_current_prices(s.product_id, conn)
+
+
 class PriceSurveyService:
     """가격 조사 = 그날 본 옵션별 가격 기록. 옵션 자체(이름·사진·바코드·id)는 제품 옵션(product_option)이고
     조사는 price_survey_price 에 가격만 남긴다 (2026-11-18 옵션 구조 정규화, services/product/option_service)."""
@@ -99,7 +108,7 @@ class PriceSurveyService:
                     survey = await PriceSurvey.create(product=product, code=code, using_db=conn, **data)
                     pairs = await match_options(product.id, body.options, conn)
                     await record_prices(survey.id, pairs, conn)
-                    await refresh_current_prices(product.id, conn)
+                    await _refresh_unless_backup(survey, conn)
                 return await PriceSurveyService.get(survey.id)
             except IntegrityError:
                 continue    # 같은 번호를 다른 요청이 먼저 가져감 → 롤백 후 다음 번호로 다시
@@ -154,7 +163,10 @@ class PriceSurveyService:
                 if gone:
                     await PriceSurveyPrice.filter(survey_id=s.id, option_id__in=gone).using_db(conn).delete()
                     await soft_delete(gone, conn)
-                await refresh_current_prices(s.product_id, conn)
+                if "priority" in data:
+                    await refresh_current_prices(s.product_id, conn)
+                else:
+                    await _refresh_unless_backup(s, conn)
             elif "priority" in data:      # 우선순위만 바꿔도 현재 원가 기준 조사가 달라진다 (2026-12-18)
                 await refresh_current_prices(s.product_id, conn, reason="매입 링크 우선순위 변경")
         return await PriceSurveyService.get(s.id)
@@ -170,7 +182,7 @@ class PriceSurveyService:
         async with in_transaction() as conn:
             pairs = await match_options(s.product_id, [body], conn)
             await record_prices(s.id, pairs, conn)
-            await refresh_current_prices(s.product_id, conn)
+            await _refresh_unless_backup(s, conn)
         return await PriceSurveyService.get(s.id)
 
     @staticmethod
@@ -223,4 +235,4 @@ class PriceSurveyService:
         s.deleted_at = datetime.now(timezone.utc)
         async with in_transaction() as conn:
             await s.save(update_fields=["deleted_at", "updated_at"], using_db=conn)
-            await refresh_current_prices(s.product_id, conn)
+            await _refresh_unless_backup(s, conn)

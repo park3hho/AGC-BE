@@ -52,6 +52,17 @@ async def _purchase_url(o: MarketOrder) -> Optional[str]:
     return p.item_url if p else None
 
 
+async def _backup_links(product_id: int, option_id: Optional[int]) -> list[dict]:
+    """대체 구매처 (2026-12-29 사용자 "다른 상점에서 구매하면 대체 구매 사이트로 저장") — 차순위 조사(priority 2 이상) 링크.
+    이 주문 옵션의 가격이 있으면 같이 준다 (price_cny = 판매 1단위로 환산한 위안)."""
+    rows = await PriceSurvey.filter(product_id=product_id, deleted_at=None, priority__gt=1).order_by("priority", "-survey_date", "-id")
+    seen = {}
+    if rows and option_id:
+        seen = {p.survey_id: p.price_cny for p in await PriceSurveyPrice.filter(survey_id__in=[s.id for s in rows], option_id=option_id)}
+    return [{"survey_id": s.id, "priority": s.priority, "url": s.taobao_url, "shop_name": s.shop_name,
+             "date": s.survey_date.isoformat(), "price_cny": money_cny(seen[s.id]) if s.id in seen else None} for s in rows]
+
+
 async def order_sourcing(o: MarketOrder) -> Optional[dict]:
     product_code = option_id = None
     bundle, matched_by = 1, None
@@ -103,6 +114,7 @@ async def order_sourcing(o: MarketOrder) -> Optional[dict]:
         "purchase_url": await _purchase_url(o),
         "taobao_url": survey.taobao_url if survey else None,
         "survey_url": survey.taobao_url if survey else None,       # 중립 별칭 (2026-12-13) — 조사한 구매처 링크, taobao_url 과 같은 값
+        "backup_links": await _backup_links(product.id, opt.id if opt else None),   # 대체 구매처 (차순위 조사)
         "source_country": product.source_country, "source_platform": product.source_platform,   # 구매 국가 · 플랫폼 (CN·taobao 기본)
         "option_id": opt.id if opt else None,
         "option1": opt.option1 if opt else None, "option2": opt.option2 if opt else None,
