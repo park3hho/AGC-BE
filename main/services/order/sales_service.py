@@ -74,6 +74,20 @@ async def _us_estimate(o: MarketOrder, opt_cache: dict, usd_fx: Decimal) -> int 
     return int(usd_cost_krw(opt.price_usd, opt.ship_usd, usd_fx, opt.set_qty, opt.item_ship_usd) * max(1, o.quantity or 1))
 
 
+def _refunded(p: TaobaoPurchase) -> bool:
+    return p.refund_status == "success" or "退款成功" in (p.memo or "")
+
+
+def _cost_left(p: TaobaoPurchase) -> int:
+    """환불 뒤 남은 구매 원화 — 전액 환불(환불 위안이 없으면 전액으로 봄)은 0, 부분 환불은 못 돌려받은 비율만큼 남긴다 (2026-12-31 OR-261202-0008 ¥204 중 ¥68 환불)."""
+    krw = p.charged_krw or 0
+    if not _refunded(p):
+        return krw
+    if p.refund_cny is None or not p.paid_cny or p.refund_cny >= p.paid_cny:
+        return 0
+    return round(Decimal(krw) * (p.paid_cny - p.refund_cny) / p.paid_cny)
+
+
 class SalesService:
     @staticmethod
     async def summary(date_from: date | None, date_to: date | None) -> dict:
@@ -112,7 +126,7 @@ class SalesService:
             est_flags = []
             if cancelled:
                 total = settle = 0
-                purchase = sum(p.charged_krw or 0 for p in ps if p.refund_status != "success" and "退款成功" not in (p.memo or "") and p.id not in held)
+                purchase = sum(_cost_left(p) for p in ps if p.id not in held)
                 jiyun = sum(j.charged_krw or 0 for j in js if "退款成功" not in (j.memo or ""))
             else:
                 total = amt.get("total") or o.total_price or 0
@@ -122,9 +136,9 @@ class SalesService:
                     est_flags.append("settlement")
                 elif amt.get("estimated"):
                     est_flags.append("settlement")
-                # 환불 성공한 구매(중복 구매 환불 등)는 비용에서 뺀다 (2026-11-30 헤이티 중복 구매 건)
-                ps = [p for p in ps if p.refund_status != "success" and "退款成功" not in (p.memo or "")]
-                purchase = sum(p.charged_krw or 0 for p in ps)
+                # 환불 성공한 구매(중복 구매 환불 등)는 비용에서 뺀다 (2026-11-30 헤이티 중복 구매 건) · 부분 환불은 남은 금액만 (12-31)
+                ps = [p for p in ps if not _refunded(p) or _cost_left(p) > 0]
+                purchase = sum(_cost_left(p) for p in ps)
                 jiyun = sum(j.charged_krw or 0 for j in js)
                 us = us_by.get(o.id, [])
                 if us:   # 아마존 구매 기록 있음 — 실제 값
