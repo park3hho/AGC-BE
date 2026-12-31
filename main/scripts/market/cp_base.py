@@ -275,7 +275,7 @@ async def build_products(conn, pid):
         log(f"  ! {p['code']} no coupang export"); return []
     files = ex[0]["files"] if isinstance(ex[0]["files"], list) else json.loads(ex[0]["files"])
     rows = await q(conn, """select o.id oid, o.option1, o.option2, o.photo_url, op.sale_price, op.bundle_qty,
-        o.unit_amount, o.unit, o.unit_count, o.count_word, o.pack_count, o.total_count
+        o.unit_amount, o.unit, o.unit_count, o.count_word, o.pack_count, o.total_count, o.set_qty
         from option_price op join product_pricing pp on pp.id=op.pricing_id join product_option o on o.id=op.option_id and o.deleted_at is null
         where pp.product_id=$1 and pp.platform='coupang' and op.sale_price is not null order by o.id, op.bundle_qty""", pid)
     im = {r.get("label", ""): (r.get("value") or "") for r in ((content.get("info") or {}).get("rows") or [])}
@@ -298,7 +298,7 @@ async def build_products(conn, pid):
             sp, per = option_spec(r)
             if not sp:
                 log(f"  ! {p['code']} spec parse fail: {r['option2']}"); continue
-            total = per * (r["bundle_qty"] or 1)
+            total = per * (r["bundle_qty"] or 1) * (r["set_qty"] or 1)   # set_qty = 미국 묶음 판매 개수 (442g x 3개 → 3). 총 개수 칸에는 안 들어 있다 (2026-12-31)
             specs.append((sp, total, spec_name(sp, total, r), r))
         if not specs:
             continue
